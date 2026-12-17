@@ -501,8 +501,9 @@ class JarvisImeService : InputMethodService() {
                             }
                         }
                     }
-                    loaded.prepareDigits()
                     index = loaded
+                    main.post { if (composing.isNotEmpty()) refreshCandidates() }
+                    loaded.prepareDigits()
                 } catch (e: Exception) {
                     android.util.Log.e("JarvisIME", "Offline dictionary load failed", e)
                 }
@@ -1466,6 +1467,7 @@ class JarvisImeService : InputMethodService() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<PinyinComposer.Choice>>?): Boolean = size > 64
     }
     private var cachedIndex: PinyinIndex? = null
+    private var cachedDigitsReady = false
     private var cachedImports: Map<String, List<String>>? = null
     private var cachedSuggest = false
     @Volatile private var learningRevision = 0
@@ -1476,11 +1478,13 @@ class JarvisImeService : InputMethodService() {
         val revision = learningRevision
         val expanded = superSuggest
         val learningEnabled = learnEnabled
-        if (cachedIndex !== dictionary || cachedImports !== imported ||
+        val digitsReady = dictionary?.digitsReady == true
+        if (cachedIndex !== dictionary || cachedDigitsReady != digitsReady || cachedImports !== imported ||
             cachedSuggest != expanded || cachedLearningRevision != revision ||
             cachedLearningEnabled != learningEnabled) {
             decodedCache.clear()
             cachedIndex = dictionary
+            cachedDigitsReady = digitsReady
             cachedImports = imported
             cachedSuggest = expanded
             cachedLearningRevision = revision

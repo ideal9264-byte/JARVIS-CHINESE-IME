@@ -1,5 +1,6 @@
 import java.net.URL
 import java.io.File
+import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
@@ -14,8 +15,8 @@ android {
         applicationId = "com.jarvis.ime"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "1.9.0-test"
+        versionCode = 10
+        versionName = "2.0.0-test"
     }
 
     compileOptions {
@@ -73,8 +74,7 @@ val downloadCharacterPinyinDictionary by tasks.registering {
 tasks.named("preBuild").configure { dependsOn(downloadCharacterPinyinDictionary) }
 
 dependencies {
-    implementation("net.java.dev.jna:jna:5.18.1@aar")
-    implementation("com.alphacephei:vosk-android:0.3.75@aar")
+    implementation(files("libs/sherpa-onnx-2.0.4.aar").builtBy("prepareWhisperRuntime"))
     testImplementation("junit:junit:4.13.2")
 }
 
@@ -116,30 +116,48 @@ val downloadStrokeDictionary by tasks.registering {
 }
 tasks.named("preBuild").configure { dependsOn(downloadStrokeDictionary) }
 
-// Package the offline Mandarin model at build time. No runtime download.
-val prepareOfflineVoiceModel by tasks.registering {
-    val target = file("src/main/assets/vosk-cn")
-    val marker = File(target, "uuid")
-    outputs.dir(target)
+// Offline OpenAI Whisper small multilingual model, quantized by sherpa-onnx.
+val prepareWhisperRuntime by tasks.registering {
+    val aar = file("libs/sherpa-onnx-2.0.4.aar")
+    outputs.file(aar)
     doLast {
-        if (!marker.isFile || !File(target, "am/final.mdl").isFile) {
-            val archive = layout.buildDirectory.file("voice/vosk-cn.zip").get().asFile
-            archive.parentFile.mkdirs()
-            URL("https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip").openStream().use { input ->
-                archive.outputStream().use { output -> input.copyTo(output) }
+        aar.parentFile.mkdirs()
+        val expected = "1a0408dd0b315e20c2f7a340476c56e5581e923f44e0dc38e9f7750640905efc"
+        fun digest() = MessageDigest.getInstance("SHA-256").let { md ->
+            aar.inputStream().use { stream ->
+                val buffer = ByteArray(65536)
+                while (true) { val n = stream.read(buffer); if (n < 0) break; md.update(buffer, 0, n) }
             }
-            check(archive.length() > 30_000_000L) { "Incomplete offline Chinese model" }
-            val unpacked = layout.buildDirectory.dir("voice/unpacked").get().asFile
-            delete(unpacked)
-            copy { from(zipTree(archive)); into(unpacked) }
-            val source = File(unpacked, "vosk-model-small-cn-0.22")
-            check(File(source, "am/final.mdl").isFile) { "Missing Vosk acoustic model" }
-            delete(target)
-            copy { from(source); into(target) }
-            File(target, "LICENSE.txt").writeText(URL("https://www.apache.org/licenses/LICENSE-2.0.txt").readText())
-            File(target, "SOURCE.txt").writeText("Vosk Mandarin small model 0.22 (Apache-2.0)\\nhttps://alphacephei.com/vosk/models\\n")
-            marker.writeText("jarvis-vosk-cn-0.22-v1")
+            md.digest().joinToString("") { "%02x".format(it) }
         }
+        if (!aar.isFile || digest() != expected) {
+            URL("https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar").openStream().use { input ->
+                aar.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        check(digest() == expected) { "Sherpa runtime checksum mismatch" }
     }
 }
-tasks.named("preBuild").configure { dependsOn(prepareOfflineVoiceModel) }
+val prepareWhisperModel by tasks.registering {
+    val dir = file("src/main/assets/whisper-small")
+    val names = mapOf("small-encoder.int8.onnx" to 100_000_000L,
+        "small-decoder.int8.onnx" to 250_000_000L, "small-tokens.txt" to 100_000L)
+    outputs.files(names.keys.map { File(dir, it) })
+    doLast {
+        dir.mkdirs()
+        for ((name, minSize) in names) {
+            val dest = File(dir, name)
+            if (!dest.isFile || dest.length() < minSize) {
+                val tmp = File(dir, name + ".tmp")
+                URL("https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/8f3c18b/$name").openStream().use { input ->
+                    tmp.outputStream().use { output -> input.copyTo(output) }
+                }
+                check(tmp.length() >= minSize) { "Incomplete Whisper model: $name" }
+                tmp.copyTo(dest, overwrite = true); tmp.delete()
+            }
+        }
+        File(dir, "LICENSE-Whisper.txt").writeText(URL("https://raw.githubusercontent.com/openai/whisper/main/LICENSE").readText())
+        File(dir, "LICENSE-Sherpa.txt").writeText(URL("https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v2.0.4/LICENSE").readText())
+    }
+}
+tasks.named("preBuild").configure { dependsOn(prepareWhisperRuntime, prepareWhisperModel) }

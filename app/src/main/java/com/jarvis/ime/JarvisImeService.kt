@@ -1248,20 +1248,20 @@ class JarvisImeService : InputMethodService() {
         candidateFuture?.cancel(true)
         val scheduled = Runnable {
             if (decoder.isShutdown) return@Runnable
-            candidateFuture = decoder.submit {
-                if (ticket != generation || Thread.currentThread().isInterrupted) return@submit
+            candidateFuture = decoder.submit(Runnable decode@ {
+                if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
                 val imported = if (::lexicon.isInitialized && query.all { it in 'a'..'z' }) runCatching {
                     lexicon.lookupExactKeys(PinyinComposer.lookupKeys(query))
                 }.getOrDefault(emptyMap()) else emptyMap()
-                if (ticket != generation || Thread.currentThread().isInterrupted) return@submit
+                if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
                 val choices = getChoices(query, imported, correction = true)
-                if (ticket != generation) return@submit
+                if (ticket != generation) return@decode
                 main.post {
                     if (ticket == generation && query == composing && !englishMode && !directInput) {
                         showCandidates(choices, query)
                     }
                 }
-            }
+            })
         }
         lookupTimer = scheduled
         main.postDelayed(scheduled, 16L)

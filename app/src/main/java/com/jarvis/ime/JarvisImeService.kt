@@ -46,6 +46,22 @@ class JarvisImeService : InputMethodService() {
     private var nineKey = false
     private var singleHand = 0
     private var keyHeight = 49
+    private var keyFont = 20
+    private var keyGap = 2
+    private var keyboardWidth = 100
+    private var emojiCategory = 0
+    private val recentEmoji = ArrayList<String>()
+    private val emojiPages = listOf(
+        "最近" to "",
+        "笑脸" to "😀 😃 😄 😁 😆 😅 😂 🤣 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😗 😚 😙 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🫢 🤫 🤔 🫡 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 😮 😯 😲 😳 🥺 🥹 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 😤 😡 😠 🤬 😴 🥱 🤤 😪 😵 🤯 🤒 🤕 🤢 🤮 🤧 😷 🤠 🥳 😎 🤓 🧐",
+        "手势" to "👋 🤚 🖐️ ✋ 🖖 👌 🤌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 ✍️ 💅 🤳 💪 🦾 👀 👁️ 👂 🫶",
+        "爱心" to "❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 🩷 🩵 🩶 💔 ❤️‍🔥 ❤️‍🩹 ❣️ 💕 💞 💓 💗 💖 💘 💝 💟 💌 💋 💯 ✨ ⭐ 🌟 💫",
+        "动物" to "🐶 🐱 🐭 🐹 🐰 🦊 🐻 🐼 🐨 🐯 🦁 🐮 🐷 🐸 🐵 🐔 🐧 🐦 🐤 🦆 🦉 🦋 🐝 🐢 🐍 🐙 🐬 🐳 🦄 🐈 🐕 🌸 🌺 🌻 🌹 🌷 🌱 🌴 🍀 🌈 ☀️ 🌙 ☁️ ❄️",
+        "美食" to "🍎 🍐 🍊 🍋 🍌 🍉 🍇 🍓 🫐 🍒 🍑 🥭 🍍 🥝 🍅 🥑 🍆 🥕 🌽 🥐 🍞 🧀 🍳 🍔 🍟 🍕 🌭 🥪 🌮 🍜 🍚 🍙 🍣 🥟 🍱 🍲 🍛 🍦 🍰 🎂 🍫 🍿 🍩 🍪 🥛 ☕ 🍵 🧋 🧃",
+        "日常" to "⚽ 🏀 🏐 🎾 🏓 🏸 🎮 🎲 🎯 🎵 🎧 🎤 🎸 🎹 🎬 🎨 📱 💻 ⌚ 📷 📚 ✏️ 📝 💡 🔑 🎁 🎈 🎉 🎊 🏆 🥇 🚗 🚕 🚌 🚇 🚄 ✈️ 🚲 🏠 🏫 🏥 🏖️ 🏔️",
+        "符号" to "✅ ❎ ❌ ⚠️ ❗ ❓ ‼️ ⁉️ ➕ ➖ ➗ ✖️ ♻️ 🔔 🔕 🔥 💥 💦 💨 💤 🕐 ⏰ ⏳ 📍 📌 🔍 🔒 🔓 🔗 ▶️ ⏸️ ⏭️ ⏮️ ⬆️ ⬇️ ⬅️ ➡️ 🔴 🟠 🟡 🟢 🔵 🟣 ⚫ ⚪",
+        "颜文字" to "(｡◕‿◕｡) (≧▽≦) (^_^) (￣▽￣) (・ω・) (｡•́︿•̀｡) (T_T) (╥﹏╥) (ง•̀_•́)ง (๑˃̵ᴗ˂̵) (´･ω･`) (づ￣3￣)づ"
+    )
     private var haptic = true
     private var sound = false
     private var traditional = false
@@ -75,7 +91,8 @@ class JarvisImeService : InputMethodService() {
 
     private fun saveSettings() {
         prefs.edit().putBoolean("nine", nineKey).putInt("hand", singleHand)
-            .putInt("height", keyHeight).putBoolean("haptic", haptic)
+            .putInt("height", keyHeight).putInt("font", keyFont).putInt("gap", keyGap)
+            .putInt("width", keyboardWidth).putBoolean("haptic", haptic)
             .putBoolean("sound", sound).putBoolean("traditional", traditional)
             .putBoolean("suggest", superSuggest).putBoolean("autosend", autoSend)
             .putBoolean("learn", learnEnabled).putBoolean("clipHistory", clipboardHistory)
@@ -85,7 +102,15 @@ class JarvisImeService : InputMethodService() {
     private fun loadSettings() {
         nineKey = prefs.getBoolean("nine", false)
         singleHand = prefs.getInt("hand", 0)
-        keyHeight = prefs.getInt("height", 49).coerceIn(40, 62)
+        keyHeight = prefs.getInt("height", 49).coerceIn(36, 72)
+        keyFont = prefs.getInt("font", 20).coerceIn(14, 26)
+        keyGap = prefs.getInt("gap", 2).coerceIn(1, 5)
+        keyboardWidth = prefs.getInt("width", 100).coerceIn(65, 100)
+        recentEmoji.clear()
+        runCatching {
+            val a = JSONArray(prefs.getString("recent_emoji", "[]") ?: "[]")
+            for (i in 0 until minOf(a.length(), 48)) recentEmoji.add(a.getString(i))
+        }
         haptic = prefs.getBoolean("haptic", true)
         sound = prefs.getBoolean("sound", false)
         traditional = prefs.getBoolean("traditional", false)
@@ -599,7 +624,7 @@ class JarvisImeService : InputMethodService() {
             text = label
             gravity = Gravity.CENTER
             setSingleLine(true)
-            textSize = if (label.length > 1) 13f else 20f
+            textSize = if (label.length > 1) (keyFont * .72f) else keyFont.toFloat()
             setTextColor(Color.rgb(25, 29, 34))
             typeface = Typeface.DEFAULT
             background = keyBackground(
@@ -609,7 +634,7 @@ class JarvisImeService : InputMethodService() {
             if (label == "⌫") bindRepeatDelete(this, action) else bindTap(this, action)
         }
         row.addView(view, LinearLayout.LayoutParams(0, dp(keyHeight), weight).apply {
-            setMargins(dp(2), dp(3), dp(2), dp(3))
+            setMargins(dp(keyGap), dp(3), dp(keyGap), dp(3))
         })
         return view
     }
@@ -657,9 +682,10 @@ class JarvisImeService : InputMethodService() {
         keyArea.removeAllViews()
         keyArea.setOnTouchListener(null)
         toolbar.visibility = if (panel >= 6 || panel == 5 || composing.isNotEmpty()) View.GONE else View.VISIBLE
-        val inset = if (singleHand == 0) 0 else (resources.displayMetrics.widthPixels * 0.20f).toInt()
-        keyArea.setPadding(if (singleHand == 2) inset else 0, 0,
-            if (singleHand == 1) inset else 0, 0)
+        val width = if (singleHand == 0) keyboardWidth else minOf(keyboardWidth, 80)
+        val inset = resources.displayMetrics.widthPixels * (100 - width) / 100
+        keyArea.setPadding(if (singleHand == 2) inset else if (singleHand == 0) inset / 2 else 0, 0,
+            if (singleHand == 1) inset else if (singleHand == 0) inset - inset / 2 else 0, 0)
         if (panel == 0 && nineKey && !englishMode && !directInput) {
             renderNineKey()
             return
@@ -769,19 +795,7 @@ class JarvisImeService : InputMethodService() {
                     keyArea.addView(row)
                 }
             }
-            4 -> {
-                listOf("😀 😄 😂 😊 😍 😎 🤔 😅", "👍 👏 🙏 🎉 ✨ ❤️ 💪 👀",
-                    "😢 😭 😡 😴 🤣 😮 🙂 🙃").forEach { keys ->
-                    val row = makeRow()
-                    keys.split(" ").forEach { emoji -> addKey(row, emoji) { typeSymbol(emoji) } }
-                    keyArea.addView(row)
-                }
-                val row = makeRow()
-                addKey(row, "←", 1.2f, true) { switchPanel(0) }
-                addSpace(row)
-                addKey(row, "⌫", 1.2f, true) { deleteCharacter() }
-                keyArea.addView(row)
-            }
+            4 -> renderEmoji()
             5 -> renderClipboard()
             6 -> renderMenu()
             7 -> renderKeyboardSelection()
@@ -792,6 +806,52 @@ class JarvisImeService : InputMethodService() {
             12 -> renderHelp()
             13 -> renderStroke()
         }
+    }
+
+    private fun renderEmoji() {
+        val tabs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val bar = makeRow()
+        emojiPages.forEachIndexed { i, page ->
+            val tab = tool((if (i == emojiCategory) "✓" else "") + page.first) {
+                emojiCategory = i; renderKeyboard()
+            }
+            bar.addView(tab, LinearLayout.LayoutParams(dp(58), dp(34)))
+        }
+        tabs.addView(bar)
+        keyArea.addView(tabs)
+        tabs.post { tabs.smoothScrollTo(dp(58) * (emojiCategory - 2).coerceAtLeast(0), 0) }
+        val scroll = ScrollView(this)
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val entries = if (emojiCategory == 0) recentEmoji.toList().ifEmpty {
+            emojiPages[1].second.split(' ').take(24)
+        } else emojiPages[emojiCategory].second.split(' ')
+        val columns = if (emojiCategory == emojiPages.lastIndex) 2 else 8
+        entries.chunked(columns).forEach { group ->
+            val row = makeRow()
+            group.forEach { emoji ->
+                val cell = tool(emoji) {
+                    typeSymbol(emoji)
+                    if (!privateField()) {
+                        recentEmoji.remove(emoji); recentEmoji.add(0, emoji)
+                        if (recentEmoji.size > 48) recentEmoji.removeAt(recentEmoji.lastIndex)
+                        prefs.edit().putString("recent_emoji", JSONArray(recentEmoji).toString()).apply()
+                    }
+                }
+                cell.textSize = if (columns == 2) 15f else 25f
+                row.addView(cell, LinearLayout.LayoutParams(0, dp(43), 1f))
+            }
+            repeat(columns - group.size) {
+                row.addView(View(this), LinearLayout.LayoutParams(0, dp(43), 1f))
+            }
+            content.addView(row)
+        }
+        scroll.addView(content)
+        keyArea.addView(scroll, LinearLayout.LayoutParams(-1, dp(keyHeight * 3)))
+        val row = makeRow()
+        addKey(row, "←", 1.2f, true) { switchPanel(0) }
+        addSpace(row)
+        addKey(row, "⌫", 1.2f, true) { deleteCharacter() }
+        keyArea.addView(row)
     }
 
     private fun populateToolbar() {
@@ -1066,11 +1126,29 @@ class JarvisImeService : InputMethodService() {
 
     private fun renderSizeSettings() {
         header("键盘调节 / 单手模式")
-        val row = makeRow()
-        addKey(row, "−") { keyHeight = (keyHeight - 3).coerceAtLeast(40); saveSettings(); renderKeyboard() }
-        addKey(row, "高度 " + keyHeight) { notice("高度范围 40–62") }
-        addKey(row, "+") { keyHeight = (keyHeight + 3).coerceAtMost(62); saveSettings(); renderKeyboard() }
-        keyArea.addView(row)
+        fun adjustment(name: String, value: Int, minimum: Int, maximum: Int, apply: (Int) -> Unit) {
+            val row = makeRow()
+            val label = TextView(this).apply { text = "$name $value"; gravity = Gravity.CENTER; textSize = 13f }
+            row.addView(label, LinearLayout.LayoutParams(dp(85), dp(32)))
+            val seek = android.widget.SeekBar(this).apply {
+                max = maximum - minimum
+                progress = value - minimum
+                setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                        label.text = "$name ${minimum + progress}"
+                        if (fromUser) apply(minimum + progress)
+                    }
+                    override fun onStartTrackingTouch(bar: android.widget.SeekBar?) = Unit
+                    override fun onStopTrackingTouch(bar: android.widget.SeekBar?) { saveSettings() }
+                })
+            }
+            row.addView(seek, LinearLayout.LayoutParams(0, dp(36), 1f))
+            keyArea.addView(row)
+        }
+        adjustment("高度", keyHeight, 36, 72) { keyHeight = it }
+        adjustment("宽度%", keyboardWidth, 65, 100) { keyboardWidth = it }
+        adjustment("字号", keyFont, 14, 26) { keyFont = it }
+        adjustment("间距", keyGap, 1, 5) { keyGap = it }
         val hands = makeRow()
         listOf("全宽", "靠左", "靠右").forEachIndexed { i, name ->
             addKey(hands, (if (singleHand == i) "✓" else "") + name) {
@@ -1078,6 +1156,10 @@ class JarvisImeService : InputMethodService() {
             }
         }
         keyArea.addView(hands)
+        simpleAction("恢复默认尺寸") {
+            keyHeight = 49; keyboardWidth = 100; keyFont = 20; keyGap = 2; singleHand = 0
+            saveSettings(); renderKeyboard()
+        }
         simpleAction("返回键盘预览") { switchPanel(0) }
     }
 
@@ -1231,7 +1313,7 @@ class JarvisImeService : InputMethodService() {
             exactLookup = { key -> prioritize(basicWords[key].orEmpty().filter { key.length > 1 || key in listOf("a","o","e") } + imported[key].orEmpty() + dictionary?.findExact(key).orEmpty()) },
             frequency = { word -> (dictionary?.weight(word) ?: 0) + synchronized(learning) { (learning[word] ?: 0).coerceAtMost(30) } },
             enableCorrection = correction && superSuggest
-        ).choices(query, if (superSuggest) 60 else 32)
+        ).choices(query, if (superSuggest) 96 else 64)
     }
 
     private fun refreshCandidates() {
@@ -1273,7 +1355,7 @@ class JarvisImeService : InputMethodService() {
         toolbar.visibility = View.GONE
         candidatePanel.visibility = View.VISIBLE
         candidateScroll.scrollTo(0, 0)
-        val visible = choices.take(if (superSuggest) 60 else 24)
+        val visible = choices.take(if (superSuggest) 96 else 64)
         visible.forEachIndexed { i, choice ->
             val label = (candidateRow.getChildAt(i) as? TextView) ?: TextView(this).apply {
                 gravity = Gravity.CENTER

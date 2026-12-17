@@ -175,9 +175,10 @@ class PinyinComposer(
         val cache = arrayOfNulls<List<Path>>(key.length + 1)
         fun resolve(start: Int): List<Path> {
             cache[start]?.let { return it }
-            if (start == key.length) return emptyList()
+            if (start == key.length || Thread.currentThread().isInterrupted) return emptyList()
             val paths = ArrayList<Path>()
             for (end in (start + 1)..minOf(key.length, start + 20)) {
+                if (Thread.currentThread().isInterrupted) return emptyList()
                 val letters = key.substring(start, end)
                 val full = exact(letters)
                 val options = if (full.isNotEmpty()) full.take(5) else all(letters).take(3)
@@ -207,6 +208,7 @@ class PinyinComposer(
         val full = exact(key).map { Choice(it, key.length) }
         val direct = all(key).map { Choice(it, key.length) }
         val paths = resolve(0)
+        if (Thread.currentThread().isInterrupted) return emptyList()
         val complete = paths.filter { it.consumed == key.length && it.abbreviated <= 1 }
             .map { Choice(it.text, it.consumed) }
         val combined = paths.map { Choice(it.text, it.consumed) }

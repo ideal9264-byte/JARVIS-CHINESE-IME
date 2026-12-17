@@ -1,4 +1,5 @@
 import java.net.URL
+import java.io.File
 
 plugins {
     id("com.android.application")
@@ -55,9 +56,9 @@ val downloadCharacterPinyinDictionary by tasks.registering {
     val phraseNotice = file("src/main/assets/phrase-pinyin-data-LICENSE.txt")
     outputs.files(dict, notice, phraseNotice)
     doLast {
-        fun download(url: String, target: java.io.File) {
+        fun download(url: String, target: File) {
             target.parentFile.mkdirs()
-            val tmp = java.io.File(target.parentFile, target.name + ".tmp")
+            val tmp = File(target.parentFile, target.name + ".tmp")
             URL(url).openStream().use { source -> tmp.outputStream().use { source.copyTo(it) } }
             check(tmp.length() > 100) { "Incomplete dictionary asset" }
             tmp.copyTo(target, overwrite = true)

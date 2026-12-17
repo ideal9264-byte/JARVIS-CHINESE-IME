@@ -616,6 +616,41 @@ class JarvisImeService : InputMethodService() {
         }
     }
 
+    // Letter taps dispatch synchronously on release; no posted View click runnable.
+    private fun bindFastLetter(view: TextView, action: () -> Unit) {
+        view.setOnClickListener {
+            if (voiceActive) cancelInlineVoice()
+            action()
+        }
+        view.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.isPressed = true
+                    if (haptic) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    if (sound) (getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager)
+                        .playSoundEffect(android.media.AudioManager.FX_KEY_CLICK, 0.35f)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    v.isPressed = e.x >= -dp(8) && e.x <= v.width + dp(8) &&
+                        e.y >= -dp(8) && e.y <= v.height + dp(8)
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val inside = v.isPressed
+                    v.isPressed = false
+                    if (inside) v.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
     private var repeatDelete: Runnable? = null
     private fun stopDeleteRepeat() {
         repeatDelete?.let { main.removeCallbacks(it) }
@@ -711,7 +746,9 @@ class JarvisImeService : InputMethodService() {
             )
             // Flat keys avoid per-key shadow layers during frequent redraws.
             elevation = 0f
-            if (label == "⌫") bindRepeatDelete(this, action) else bindTap(this, action)
+            if (label == "⌫") bindRepeatDelete(this, action)
+            else if (label.length == 1 && label[0].lowercaseChar() in 'a'..'z') bindFastLetter(this, action)
+            else bindTap(this, action)
         }
         row.addView(view, LinearLayout.LayoutParams(0, dp(keyHeight), weight).apply {
             setMargins(dp(keyGap), dp(3), dp(keyGap), dp(3))
@@ -1451,7 +1488,7 @@ class JarvisImeService : InputMethodService() {
         candidatePanel.visibility = View.VISIBLE
         lookupTimer?.let { main.removeCallbacks(it) }
         candidateFuture?.cancel(true)
-        decoder.purge()
+        decoder.queue.clear()
         val scheduled = Runnable {
             if (decoder.isShutdown) return@Runnable
             candidateFuture = decoder.submit(Runnable decode@ {

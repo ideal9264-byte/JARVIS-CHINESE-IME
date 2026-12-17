@@ -278,6 +278,14 @@ class PinyinComposer(
             corrections(key, ::exact)
         } else emptyList()
 
+        // If an entire sentence is not a dictionary entry, recover a single
+        // misspelled segment between valid full-pinyin words.
+        val repaired = if (enableCorrection && full.isEmpty() && corrections.isEmpty() &&
+            key.length in 8..32 && key.any { it in "aeiouv" } &&
+            paths.none { it.consumed == key.length && it.abbreviated == 0 }) {
+            repairSentence(key, ::exact)
+        } else emptyList()
+
         val result = if (full.isNotEmpty()) {
             full.take(5) + direct.asSequence().filter { it !in fullChoices }.take(8).toList() + complete.take(4) +
                 full.drop(5) + direct + combined + prefix.take(8)
@@ -285,12 +293,68 @@ class PinyinComposer(
             // Real dictionary abbreviations outrank generated guesses.
             val exactSentence = paths.filter { it.consumed == key.length && it.abbreviated == 0 }
                 .map { Choice(it.text, it.consumed) }
-            exactSentence.take(3) + corrections.take(3) + direct.take(5) + complete.take(4) +
+            exactSentence.take(3) + corrections.take(3) + repaired.take(3) + direct.take(5) + complete.take(4) +
                 combined.filter { it.consumed == key.length }.take(8) +
                 direct.drop(5).take(20) + prefix.take(10) + direct + corrections + combined
         }
         return result.asSequence().distinctBy { it.text to it.consumed }
             .take((count - 1).coerceAtLeast(0)).toList() + Choice(key, key.length)
+    }
+
+    private fun repairSentence(key: String, lookupExact: (String) -> List<String>): List<Choice> {
+        data class Piece(val text: String, val score: Int)
+        val n = key.length
+        val left = arrayOfNulls<Piece>(n + 1)
+        val right = arrayOfNulls<Piece>(n + 1)
+        left[0] = Piece("", 0)
+        right[n] = Piece("", 0)
+        fun valid(k: String): Boolean = k.length > 1 || k in listOf("a", "o", "e")
+        for (i in 0 until n) {
+            if (Thread.currentThread().isInterrupted) return emptyList()
+            val base = left[i] ?: continue
+            for (j in i + 1..minOf(n, i + 16)) {
+                val k = key.substring(i, j)
+                if (!valid(k)) continue
+                for ((rank, word) in lookupExact(k).take(2).withIndex()) {
+                    val p = Piece(base.text + word, base.score + frequency(word) - rank * 8 - 18)
+                    if (p.score > (left[j]?.score ?: Int.MIN_VALUE)) left[j] = p
+                }
+            }
+        }
+        for (j in n downTo 1) {
+            if (Thread.currentThread().isInterrupted) return emptyList()
+            val base = right[j] ?: continue
+            for (i in maxOf(0, j - 16) until j) {
+                val k = key.substring(i, j)
+                if (!valid(k)) continue
+                for ((rank, word) in lookupExact(k).take(2).withIndex()) {
+                    val p = Piece(word + base.text, base.score + frequency(word) - rank * 8 - 18)
+                    if (p.score > (right[i]?.score ?: Int.MIN_VALUE)) right[i] = p
+                }
+            }
+        }
+        val windows = ArrayList<Triple<Int, Int, Int>>()
+        for (i in 0 until n) {
+            val a = left[i] ?: continue
+            for (j in i + 3..minOf(n, i + 8)) {
+                val b = right[j] ?: continue
+                val k = key.substring(i, j)
+                if ((i == 0 && j == n) || lookupExact(k).isNotEmpty()) continue
+                windows.add(Triple(i, j, a.score + b.score + (n - j + i) * 5))
+            }
+        }
+        val results = ArrayList<Piece>()
+        for ((i, j, _) in windows.sortedByDescending { it.third }.take(10)) {
+            if (Thread.currentThread().isInterrupted) return emptyList()
+            val a = left[i] ?: continue
+            val b = right[j] ?: continue
+            for ((rank, fixed) in corrections(key.substring(i, j), lookupExact).take(3).withIndex()) {
+                val text = a.text + fixed.text + b.text
+                results.add(Piece(text, a.score + b.score + frequency(fixed.text) - rank * 12 - 18))
+            }
+        }
+        return results.sortedByDescending { it.score }.distinctBy { it.text }.take(5)
+            .map { Choice(it.text, n) }
     }
 
     private fun corrections(key: String, lookupExact: (String) -> List<String>): List<Choice> {

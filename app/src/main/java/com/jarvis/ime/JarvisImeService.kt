@@ -26,6 +26,7 @@ class JarvisImeService : InputMethodService() {
     private var currentCandidates: List<String> = emptyList()
     private lateinit var candidate: TextView
     private lateinit var candidateRow: LinearLayout
+    private lateinit var candidateScroll: HorizontalScrollView
     private lateinit var lexicon: LocalLexicon
     private val lexiconWorker = Executors.newSingleThreadExecutor()
     private var receiverRegistered = false
@@ -50,9 +51,9 @@ class JarvisImeService : InputMethodService() {
             receiverRegistered = true
         }
 
-        lexicon = LocalLexicon(this)
-        lexiconWorker.execute {
-            runCatching { lexicon.importBundledDictionary() }
+        if (!::lexicon.isInitialized) {
+            lexicon = LocalLexicon(this)
+            lexiconWorker.execute { runCatching { lexicon.importBundledDictionary() } }
         }
 
         val root = LinearLayout(this).apply {
@@ -61,8 +62,7 @@ class JarvisImeService : InputMethodService() {
             setBackgroundColor(Color.rgb(238, 240, 246))
             // InputMethodService can measure MATCH_PARENT against a very short initial window.
             // Give the keyboard a predictable full height so it cannot collapse to a thin strip.
-            minimumHeight = dp(320)
-            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320))
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
         val top = LinearLayout(this).apply {
@@ -81,7 +81,7 @@ class JarvisImeService : InputMethodService() {
         top.addView(key("AI") { launchVoiceInfo() }, LinearLayout.LayoutParams(0, dp(42), 1f))
         root.addView(top)
 
-        val candidateScroll = HorizontalScrollView(this).apply {
+        candidateScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
         }
         candidateRow = LinearLayout(this).apply {
@@ -89,7 +89,7 @@ class JarvisImeService : InputMethodService() {
             gravity = Gravity.CENTER_VERTICAL
         }
         candidateScroll.addView(candidateRow)
-        // Candidate strip intentionally hidden per user request; keep local candidate lookup for Space commit.
+        root.addView(candidateScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)))
         showDefaultCandidates()
 
         val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
@@ -100,17 +100,17 @@ class JarvisImeService : InputMethodService() {
             }
             if (index == 2) {
                 row.addView(key("?123") { commitText("123") },
-                    LinearLayout.LayoutParams(0, dp(48), 1.2f))
+                    LinearLayout.LayoutParams(0, dp(56), 1.2f))
             }
             letters.forEach { ch ->
                 row.addView(key(ch.toString()) { typeCharacter(ch) },
-                    LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                    LinearLayout.LayoutParams(0, dp(56), 1f).apply {
                         setMargins(dp(2), dp(3), dp(2), dp(3))
                     })
             }
             if (index == 2) {
                 row.addView(key("⌫") { deleteCharacter() },
-                    LinearLayout.LayoutParams(0, dp(48), 1.2f))
+                    LinearLayout.LayoutParams(0, dp(56), 1.2f))
             }
             root.addView(row)
         }
@@ -124,29 +124,22 @@ class JarvisImeService : InputMethodService() {
             englishMode = !englishMode
             candidate.text = if (englishMode) "JARVIS · English" else "JARVIS · 中文"
             showDefaultCandidates()
-        }, LinearLayout.LayoutParams(0, dp(48), 1.1f))
+        }, LinearLayout.LayoutParams(0, dp(56), 1.1f))
         bottom.addView(key("，") { commitText("，") },
-            LinearLayout.LayoutParams(0, dp(48), 0.8f))
+            LinearLayout.LayoutParams(0, dp(56), 0.8f))
         bottom.addView(key("空格") { handleSpace() },
-            LinearLayout.LayoutParams(0, dp(48), 2.2f))
+            LinearLayout.LayoutParams(0, dp(56), 2.2f))
         bottom.addView(key("回车") {
-            currentInputConnection?.sendKeyEvent(
-                android.view.KeyEvent(
-                    android.view.KeyEvent.ACTION_DOWN,
-                    android.view.KeyEvent.KEYCODE_ENTER
-                )
-            )
-        }, LinearLayout.LayoutParams(0, dp(48), 1.1f))
+            if (composing.isNotEmpty()) handleSpace()
+            else sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_ENTER)
+        }, LinearLayout.LayoutParams(0, dp(56), 1.1f))
         root.addView(bottom)
         return root
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        window?.window?.setLayout(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(320)
-        )
+        showDefaultCandidates()
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -197,6 +190,10 @@ class JarvisImeService : InputMethodService() {
             return
         }
         val query = composing
+        candidate.text = query
+        currentCandidates = emptyList()
+        candidateRow.removeAllViews()
+        candidateScroll.visibility = View.VISIBLE
         lexiconWorker.execute {
             val results = runCatching { lexicon.search(query, 8) }.getOrDefault(emptyList())
             mainHandler.post {
@@ -229,12 +226,10 @@ class JarvisImeService : InputMethodService() {
 
     private fun showDefaultCandidates() {
         if (!::candidateRow.isInitialized) return
-        if (!englishMode) candidate.text = "JARVIS · 中文"
+        candidate.text = if (englishMode) "JARVIS · English" else "JARVIS · 中文"
         currentCandidates = emptyList()
         candidateRow.removeAllViews()
-        listOf("你好", "谢谢", "好的", "再见").forEach { word ->
-            candidateRow.addView(candidateChip(word) { commitText(word) })
-        }
+        candidateScroll.visibility = View.GONE
     }
 
     private fun deleteCharacter() {
@@ -288,7 +283,7 @@ class JarvisImeService : InputMethodService() {
             unregisterReceiver(voiceReceiver)
             receiverRegistered = false
         }
-        if (::lexicon.isInitialized) lexicon.close()
+        lexiconWorker.execute { if (::lexicon.isInitialized) lexicon.close() }
         lexiconWorker.shutdown()
         super.onDestroy()
     }

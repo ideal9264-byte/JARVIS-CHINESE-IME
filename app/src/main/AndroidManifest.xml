@@ -1,9 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:allowBackup="false"
+        android:usesCleartextTraffic="false"
         android:label="JARVIS 中文输入法"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".VoiceModelActivity" android:exported="false" />
         <activity android:name=".VoiceInputActivity" android:exported="false" />
         <activity android:name=".LexiconActivity" android:exported="false" />
         <activity android:name=".VoiceInfoActivity" android:exported="false" />

@@ -74,6 +74,25 @@ class PinyinComposerTest {
         assertTrue("时候" in candidates)
     }
 
+    @Test fun fullSentenceBeatsAccidentalAbbreviation() {
+        val full = mapOf("ni" to listOf("你"), "hao" to listOf("好"),
+            "shijie" to listOf("世界"), "nihao" to listOf("你好"))
+        val composer = PinyinComposer(
+            lookup = { if (it == "nihaoshijie") listOf("无关词") else full[it].orEmpty() },
+            exactLookup = { full[it].orEmpty() }
+        )
+        assertEquals("你好世界", composer.choices("nihaoshijie").first().text)
+    }
+
+    @Test fun missingLetterAndTransposedLettersHaveCorrectionCandidates() {
+        val dict = mapOf("nihao" to listOf("你好"))
+        val composer = PinyinComposer({ dict[it].orEmpty() }, { dict[it].orEmpty() },
+            enableCorrection = true)
+        for (input in listOf("nih ao".replace(" ", "").replace("h", ""), "niaho")) {
+            assertTrue("你好" in composer.choices(input).map { it.text })
+        }
+    }
+
     @Test fun packagedDataContainsRealWordsAndCharacters() {
         fun asset(name: String): File = listOf(
             File("src/main/assets", name), File("app/src/main/assets", name)

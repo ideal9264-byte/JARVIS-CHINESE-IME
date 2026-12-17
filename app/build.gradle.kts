@@ -13,8 +13,8 @@ android {
         applicationId = "com.jarvis.ime"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.3.0-test"
+        versionCode = 4
+        versionName = "1.4.0-test"
     }
 
     compileOptions {
@@ -47,3 +47,30 @@ val downloadPhrasePinyinDictionary by tasks.registering {
 }
 
 tasks.named("preBuild").configure { dependsOn(downloadPhrasePinyinDictionary) }
+
+
+val downloadCharacterPinyinDictionary by tasks.registering {
+    val dict = file("src/main/assets/character_pinyin.txt")
+    val notice = file("src/main/assets/pinyin-data-LICENSE.txt")
+    val phraseNotice = file("src/main/assets/phrase-pinyin-data-LICENSE.txt")
+    outputs.files(dict, notice, phraseNotice)
+    doLast {
+        fun download(url: String, target: java.io.File) {
+            target.parentFile.mkdirs()
+            val tmp = java.io.File(target.parentFile, target.name + ".tmp")
+            URL(url).openStream().use { source -> tmp.outputStream().use { source.copyTo(it) } }
+            check(tmp.length() > 100) { "Incomplete dictionary asset" }
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
+        download("https://raw.githubusercontent.com/mozillazg/pinyin-data/v0.15.0/pinyin.txt", dict)
+        check(dict.length() > 100_000L)
+        download("https://raw.githubusercontent.com/mozillazg/pinyin-data/v0.15.0/LICENSE", notice)
+        download("https://raw.githubusercontent.com/mozillazg/phrase-pinyin-data/99b9fa87503f6598c94dd7c083c170b71675410b/LICENSE", phraseNotice)
+    }
+}
+tasks.named("preBuild").configure { dependsOn(downloadCharacterPinyinDictionary) }
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}

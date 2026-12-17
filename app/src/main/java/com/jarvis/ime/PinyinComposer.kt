@@ -76,6 +76,16 @@ class PinyinIndex private constructor(
                 if (syllables.size != word.length) return
                 val score = corpus(word) + 30
                 add(exact, syllables.joinToString(""), word, score)
+                // Index whole-phrase initials for longer phrases, too.
+                if (word.length > 4) {
+                    add(mixed, syllables.joinToString("") { it.take(1) }, word, score - 18)
+                    for (split in 1 until syllables.size) {
+                        add(mixed, syllables.take(split).joinToString("") +
+                            syllables.drop(split).joinToString("") { it.take(1) }, word, score - 24)
+                        add(mixed, syllables.take(split).joinToString("") { it.take(1) } +
+                            syllables.drop(split).joinToString(""), word, score - 24)
+                    }
+                }
                 if (word.length in 2..4) {
                     for (mask in 1 until (1 shl syllables.size)) {
                         val key = syllables.mapIndexed { i, p ->
@@ -128,7 +138,7 @@ class PinyinIndex private constructor(
             // Supplement common vocabulary missing from the pronunciation list.
             // Only derive words whose characters all have unambiguous readings.
             frequencies.forEach { (word, weight) ->
-                if (weight < 80 || word.length !in 2..5 || word in knownWords) return@forEach
+                if (weight < 80 || word.length !in 2..8 || word in knownWords) return@forEach
                 val syllables = word.map { readings[it]?.singleOrNull() ?: "" }
                 if (syllables.all { it.isNotEmpty() }) phrase(word, syllables)
             }
@@ -177,14 +187,14 @@ class PinyinComposer(
                 val tails = if (end < key.length) resolve(end).take(5) else emptyList()
                 for ((rank, word) in options.withIndex()) {
                     val score = letters.length * 5 - 15 - rank * 5 +
-                        frequency(word) / 2 - abbreviated * 28 +
-                        (if (word.length > 1) 12 else 0)
+                        frequency(word) / 3 - abbreviated * 22 +
+                        (if (word.length > 1) 18 + word.length * 5 else 0)
                     paths += Path(word, letters.length, score, abbreviated)
                     for (tail in tails) {
-                        // Never manufacture long sentences from a string of unrelated initials.
-                        if (abbreviated + tail.abbreviated > 2) continue
+                        // Allow multiple abbreviated words but penalize fragmentation.
+                        if (abbreviated + tail.abbreviated > 6) continue
                         paths += Path(word + tail.text, letters.length + tail.consumed,
-                            score + tail.score - 8, abbreviated + tail.abbreviated)
+                            score + tail.score - 18, abbreviated + tail.abbreviated)
                     }
                 }
             }
@@ -209,7 +219,7 @@ class PinyinComposer(
 
         val corrections = if (enableCorrection && full.isEmpty() &&
             key.length in 3..18 && key.any { it in "aeiouv" } &&
-            paths.none { it.consumed == key.length && it.abbreviated == 0 }) {
+            direct.isEmpty() && paths.none { it.consumed == key.length && it.abbreviated == 0 }) {
             corrections(key, ::exact)
         } else emptyList()
 
@@ -217,8 +227,9 @@ class PinyinComposer(
             full.take(6) + complete.take(2) + full.drop(6) +
                 prefix.take(8) + direct + combined
         } else {
-            complete.take(3) + corrections.take(6) + direct.take(6) +
-                combined.take(6) + prefix.take(10) + direct + corrections + combined
+            // Real dictionary abbreviations outrank generated guesses.
+            direct.take(8) + complete.take(4) + combined.filter { it.consumed == key.length }.take(5) +
+                corrections.take(4) + prefix.take(10) + direct + corrections + combined
         }
         return result.distinctBy { it.text to it.consumed }
             .take((count - 1).coerceAtLeast(0)) + Choice(key, key.length)

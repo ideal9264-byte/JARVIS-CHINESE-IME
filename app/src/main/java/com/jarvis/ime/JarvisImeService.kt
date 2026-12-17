@@ -246,6 +246,21 @@ class JarvisImeService : InputMethodService() {
     private lateinit var candidateRow: LinearLayout
     private lateinit var candidateScroll: HorizontalScrollView
     private lateinit var keyArea: LinearLayout
+    private val keyboardCache = LinkedHashMap<String, List<View>>()
+    private var displayedKeyboard: String? = null
+    private var candidatesSelectable = false
+    private var learningSave: Runnable? = null
+    private fun persistLearningSoon() {
+        learningSave?.let { main.removeCallbacks(it) }
+        val task = Runnable {
+            val snapshot = synchronized(learning) { HashMap(learning) }
+            if (!worker.isShutdown) worker.execute {
+                prefs.edit().putString("learning", JSONObject(snapshot as Map<*, *>).toString()).apply()
+            }
+        }
+        learningSave = task
+        main.postDelayed(task, 600L)
+    }
     private lateinit var lexicon: LocalLexicon
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -471,6 +486,8 @@ class JarvisImeService : InputMethodService() {
 
     override fun onCreateInputView(): View {
         loadSettings()
+        keyboardCache.clear()
+        displayedKeyboard = null
         if (!::lexicon.isInitialized) {
             lexicon = LocalLexicon(this)
             worker.execute {
@@ -508,7 +525,7 @@ class JarvisImeService : InputMethodService() {
             gravity = Gravity.CENTER_VERTICAL
         }
         populateToolbar()
-        root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(44)))
+        root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(46)))
         voiceBar = makeRow().apply { visibility = View.GONE }
         voiceStatus = TextView(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -739,15 +756,24 @@ class JarvisImeService : InputMethodService() {
     private fun renderKeyboard() {
         if (!::keyArea.isInitialized) return
         cancelInlineVoice()
-        keyArea.removeAllViews()
+        val cacheKey = if (panel in listOf(0, 1, 3, 6)) "$panel:$englishMode:$directInput:$shifted:$nineKey:$keyHeight:$keyFont:$keyGap:$menuPage" else null
         keyArea.setOnTouchListener(null)
         toolbar.visibility = if (panel >= 6 || panel == 5 || composing.isNotEmpty()) View.GONE else View.VISIBLE
         val width = if (singleHand == 0) keyboardWidth else minOf(keyboardWidth, 80)
         val inset = resources.displayMetrics.widthPixels * (100 - width) / 100
         keyArea.setPadding(if (singleHand == 2) inset else if (singleHand == 0) inset / 2 else 0, 0,
             if (singleHand == 1) inset else if (singleHand == 0) inset - inset / 2 else 0, 0)
+        if (cacheKey != null && displayedKeyboard == cacheKey) return
+        keyArea.removeAllViews()
+        displayedKeyboard = cacheKey
+        val cached = cacheKey?.let { keyboardCache[it] }
+        if (cached != null) {
+            cached.forEach { keyArea.addView(it) }
+            return
+        }
         if (panel == 0 && nineKey && !englishMode && !directInput) {
             renderNineKey()
+            rememberKeyboard(cacheKey)
             return
         }
         when (panel) {
@@ -786,11 +812,6 @@ class JarvisImeService : InputMethodService() {
                 keyArea.addView(bottom)
             }
             1 -> {
-                val shortcuts = makeRow()
-                listOf("《", "(", ")", "@", "…", "“", "”", "：").forEach { item ->
-                    shortcuts.addView(tool(item) { symbol(item) }, LinearLayout.LayoutParams(0, dp(29), 1f))
-                }
-                keyArea.addView(shortcuts)
                 listOf("1 2 3 4 5 6 7 8 9 0", "- / : ~ ( ) … @ “ ”")
                     .forEach { keys ->
                         val row = makeRow()
@@ -866,6 +887,13 @@ class JarvisImeService : InputMethodService() {
             12 -> renderHelp()
             13 -> renderStroke()
         }
+        rememberKeyboard(cacheKey)
+    }
+
+    private fun rememberKeyboard(key: String?) {
+        if (key == null) return
+        if (keyboardCache.size >= 8) keyboardCache.remove(keyboardCache.keys.first())
+        keyboardCache[key] = (0 until keyArea.childCount).map { keyArea.getChildAt(it) }
     }
 
     private fun renderEmoji() {
@@ -1411,9 +1439,7 @@ class JarvisImeService : InputMethodService() {
         val ticket = ++generation
         composingLabel.text = query
         // Do not allow a selection from an earlier query.
-        if (candidateQuery != query) {
-            for (i in 0 until candidateRow.childCount) candidateRow.getChildAt(i).isEnabled = false
-        }
+        if (candidateQuery != query) candidatesSelectable = false
         toolbar.visibility = View.GONE
         candidatePanel.visibility = View.VISIBLE
         lookupTimer?.let { main.removeCallbacks(it) }
@@ -1440,17 +1466,18 @@ class JarvisImeService : InputMethodService() {
 
     private fun showCandidates(choices: List<PinyinComposer.Choice>, raw: String) {
         candidateQuery = raw
+        candidatesSelectable = true
         currentCandidates = choices
         toolbar.visibility = View.GONE
         candidatePanel.visibility = View.VISIBLE
         candidateScroll.scrollTo(0, 0)
-        val visible = choices.take(if (superSuggest) 32 else 24)
+        val visible = choices.take(if (superSuggest) 24 else 16)
         visible.forEachIndexed { i, choice ->
             val label = (candidateRow.getChildAt(i) as? TextView) ?: TextView(this).apply {
                 gravity = Gravity.CENTER
                 setPadding(dp(10), 0, dp(10), 0)
                 bindTap(this) {
-                    if (candidateQuery == composing) (tag as? PinyinComposer.Choice)?.let { commitChoice(it) }
+                    if (candidatesSelectable && candidateQuery == composing) (tag as? PinyinComposer.Choice)?.let { commitChoice(it) }
                 }
                 candidateRow.addView(this, LinearLayout.LayoutParams(-2, dp(30)))
             }
@@ -1482,7 +1509,7 @@ class JarvisImeService : InputMethodService() {
             synchronized(learning) {
                 if (learning.size >= 1500 && !learning.containsKey(choice.text)) learning.clear()
                 learning[choice.text] = ((learning[choice.text] ?: 0) + 3).coerceAtMost(30)
-                prefs.edit().putString("learning", JSONObject(learning as Map<*, *>).toString()).apply()
+                persistLearningSoon()
             }
         }
         if (choice.consumed >= composing.length) {
@@ -1503,6 +1530,7 @@ class JarvisImeService : InputMethodService() {
         generation++
         candidateFuture?.cancel(true)
         candidateQuery = ""
+        candidatesSelectable = false
         currentCandidates = emptyList()
         for (i in 0 until candidateRow.childCount) candidateRow.getChildAt(i).visibility = View.GONE
         candidatePanel.visibility = View.GONE
@@ -1642,6 +1670,12 @@ class JarvisImeService : InputMethodService() {
         inlineVoice.close()
         candidateFuture?.cancel(true)
         lookupTimer?.let { main.removeCallbacks(it) }
+        learningSave?.let { main.removeCallbacks(it) }
+        if (learnEnabled) {
+            val snapshot = synchronized(learning) { HashMap(learning) }
+            worker.execute { prefs.edit().putString("learning", JSONObject(snapshot as Map<*, *>).toString()).apply() }
+        }
+        keyboardCache.clear()
         strokeWorker.shutdownNow()
         decoder.shutdownNow()
         worker.execute { if (::lexicon.isInitialized) lexicon.close() }

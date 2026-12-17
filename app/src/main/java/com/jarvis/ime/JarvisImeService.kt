@@ -312,8 +312,7 @@ class JarvisImeService : InputMethodService() {
                     }
                 }
                 letters.forEach { ch ->
-                    val label = if (englishMode && shifted) ch.uppercaseChar().toString()
-                                else ch.toString()
+                    val label = ch.uppercaseChar().toString()
                     addKey(row, label) { typeCharacter(ch) }
                 }
                 if (index == 2) addKey(row, "⌫", 1.35f, true) { deleteCharacter() }
@@ -339,7 +338,7 @@ class JarvisImeService : InputMethodService() {
             clearCandidates()
             renderKeyboard()
         }
-        addKey(bottom, "↵", 1.04f, true) { handleEnter() }
+        addKey(bottom, "换行", 1.04f, true) { handleEnter() }
         keyArea.addView(bottom)
     }
 

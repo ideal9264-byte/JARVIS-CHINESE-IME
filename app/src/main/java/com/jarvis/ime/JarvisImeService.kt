@@ -356,7 +356,33 @@ class JarvisImeService : InputMethodService() {
         "neng" to listOf("能"),
         "zhengchang" to listOf("正常"),
         "dazi" to listOf("打字"),
-        "youhua" to listOf("优化")
+        "youhua" to listOf("优化"),
+        "lianxu" to listOf("连续"),
+        "dazhongwen" to listOf("打中文"),
+        "lianxudazhongwen" to listOf("连续打中文"),
+        "lxdzw" to listOf("连续打中文"),
+        "nzgsm" to listOf("你在干什么"),
+        "nizaiganshenme" to listOf("你在干什么"),
+        "jtwscf" to listOf("今天晚上吃饭"),
+        "jintianwanshangchifan" to listOf("今天晚上吃饭"),
+        "wzdl" to listOf("我知道了"),
+        "wozhidaole" to listOf("我知道了"),
+        "wsm" to listOf("为什么"),
+        "weishenme" to listOf("为什么"),
+        "srf" to listOf("输入法"),
+        "zmd" to listOf("怎么的"),
+        "bzd" to listOf("不知道"),
+        "buzhidao" to listOf("不知道"),
+        "mtyqw" to listOf("明天一起玩"),
+        "mingtianyiqiwan" to listOf("明天一起玩"),
+        "wxy" to listOf("我需要"),
+        "woxuyao" to listOf("我需要"),
+        "nzgm" to listOf("你在干嘛"),
+        "zgc" to listOf("这个词"),
+        "zhegeci" to listOf("这个词"),
+        "xx" to listOf("谢谢"),
+        "ky" to listOf("可以"),
+        "jt" to listOf("今天")
     )
 
     private val voiceReceiver = object : BroadcastReceiver() {
@@ -486,6 +512,70 @@ class JarvisImeService : InputMethodService() {
         view.setOnClickListener { action() }
     }
 
+    private var repeatDelete: Runnable? = null
+    private fun stopDeleteRepeat() {
+        repeatDelete?.let { main.removeCallbacks(it) }
+        repeatDelete = null
+    }
+
+    private fun bindRepeatDelete(view: TextView, action: () -> Unit) {
+        var held = false
+        var repeated = false
+        view.setOnClickListener { action() }
+        view.setOnTouchListener { v, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    stopDeleteRepeat()
+                    held = true
+                    repeated = false
+                    v.isPressed = true
+                    if (haptic) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    val task = object : Runnable {
+                        override fun run() {
+                            if (!held || !v.isAttachedToWindow || repeatDelete !== this) return
+                            repeated = true
+                            action()
+                            main.postDelayed(this, 55L)
+                        }
+                    }
+                    repeatDelete = task
+                    main.postDelayed(task, 330L)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (event.x < -dp(16) || event.y < -dp(16) ||
+                        event.x > v.width + dp(16) || event.y > v.height + dp(16)) {
+                        held = false
+                        v.isPressed = false
+                        stopDeleteRepeat()
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val tap = held && !repeated
+                    held = false
+                    v.isPressed = false
+                    stopDeleteRepeat()
+                    if (tap) v.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    held = false
+                    v.isPressed = false
+                    stopDeleteRepeat()
+                    true
+                }
+                else -> true
+            }
+        }
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                if (held) { held = false; stopDeleteRepeat() }
+            }
+        })
+    }
+
     private fun keyBackground(color: Int, radius: Int = 7) = RippleDrawable(
         ColorStateList.valueOf(Color.rgb(170, 190, 215)),
         rounded(color, radius), null
@@ -516,7 +606,7 @@ class JarvisImeService : InputMethodService() {
                 if (special) Color.rgb(190, 196, 204) else Color.WHITE
             )
             elevation = dp(1).toFloat()
-            bindTap(this, action)
+            if (label == "⌫") bindRepeatDelete(this, action) else bindTap(this, action)
         }
         row.addView(view, LinearLayout.LayoutParams(0, dp(keyHeight), weight).apply {
             setMargins(dp(2), dp(3), dp(2), dp(3))
@@ -1127,7 +1217,8 @@ class JarvisImeService : InputMethodService() {
     private val decoder = Executors.newSingleThreadExecutor()
     @Volatile private var generation = 0
     private var candidateQuery = ""
-    private fun getChoices(query: String, imported: Map<String, List<String>> = emptyMap()): List<PinyinComposer.Choice> {
+    private var candidateFuture: java.util.concurrent.Future<*>? = null
+    private fun getChoices(query: String, imported: Map<String, List<String>> = emptyMap(), correction: Boolean = false): List<PinyinComposer.Choice> {
         val dictionary = index
         fun prioritize(words: List<String>): List<String> = if (!learnEnabled) words.distinct() else
             words.distinct().sortedByDescending { word -> synchronized(learning) { learning[word] ?: 0 } }
@@ -1139,7 +1230,7 @@ class JarvisImeService : InputMethodService() {
             lookup = { key -> prioritize(basicWords[key].orEmpty() + imported[key].orEmpty() + dictionary?.find(key).orEmpty()) },
             exactLookup = { key -> prioritize(basicWords[key].orEmpty().filter { key.length > 1 || key in listOf("a","o","e") } + imported[key].orEmpty() + dictionary?.findExact(key).orEmpty()) },
             frequency = { word -> (dictionary?.weight(word) ?: 0) + synchronized(learning) { (learning[word] ?: 0).coerceAtMost(30) } },
-            enableCorrection = true
+            enableCorrection = correction && superSuggest
         ).choices(query, if (superSuggest) 60 else 32)
     }
 
@@ -1154,16 +1245,17 @@ class JarvisImeService : InputMethodService() {
         toolbar.visibility = View.GONE
         candidatePanel.visibility = View.VISIBLE
         lookupTimer?.let { main.removeCallbacks(it) }
+        candidateFuture?.cancel(true)
         val scheduled = Runnable {
             if (decoder.isShutdown) return@Runnable
-            decoder.execute {
-                if (ticket != generation || Thread.currentThread().isInterrupted) return@execute
+            candidateFuture = decoder.submit {
+                if (ticket != generation || Thread.currentThread().isInterrupted) return@submit
                 val imported = if (::lexicon.isInitialized && query.all { it in 'a'..'z' }) runCatching {
                     lexicon.lookupExactKeys(PinyinComposer.lookupKeys(query))
                 }.getOrDefault(emptyMap()) else emptyMap()
-                if (ticket != generation || Thread.currentThread().isInterrupted) return@execute
-                val choices = getChoices(query, imported)
-                if (ticket != generation) return@execute
+                if (ticket != generation || Thread.currentThread().isInterrupted) return@submit
+                val choices = getChoices(query, imported, correction = true)
+                if (ticket != generation) return@submit
                 main.post {
                     if (ticket == generation && query == composing && !englishMode && !directInput) {
                         showCandidates(choices, query)
@@ -1172,28 +1264,35 @@ class JarvisImeService : InputMethodService() {
             }
         }
         lookupTimer = scheduled
-        main.postDelayed(scheduled, 35L)
+        main.postDelayed(scheduled, 16L)
     }
 
     private fun showCandidates(choices: List<PinyinComposer.Choice>, raw: String) {
         candidateQuery = raw
         currentCandidates = choices
-        candidateRow.removeAllViews()
         toolbar.visibility = View.GONE
         candidatePanel.visibility = View.VISIBLE
         candidateScroll.scrollTo(0, 0)
-        choices.take(if (superSuggest) 60 else 32).forEachIndexed { i, choice ->
-            val label = TextView(this).apply {
-                text = if (choice.text == raw) "原拼音" else convert(choice.text)
-                textSize = if (choice.text == raw) 12f else 17f
-                setTextColor(if (i == 0 && choice.text != raw) Color.rgb(44, 102, 198)
-                    else Color.rgb(33, 38, 45))
+        val visible = choices.take(if (superSuggest) 60 else 24)
+        visible.forEachIndexed { i, choice ->
+            val label = (candidateRow.getChildAt(i) as? TextView) ?: TextView(this).apply {
                 gravity = Gravity.CENTER
                 setPadding(dp(10), 0, dp(10), 0)
-                if (i == 0 && choice.text != raw) background = keyBackground(Color.WHITE, 6)
-                bindTap(this) { if (candidateQuery == composing) commitChoice(choice) }
+                bindTap(this) {
+                    if (candidateQuery == composing) (tag as? PinyinComposer.Choice)?.let { commitChoice(it) }
+                }
+                candidateRow.addView(this, LinearLayout.LayoutParams(-2, dp(30)))
             }
-            candidateRow.addView(label, LinearLayout.LayoutParams(-2, dp(30)))
+            label.visibility = View.VISIBLE
+            label.tag = choice
+            label.text = if (choice.text == raw) "原拼音" else convert(choice.text)
+            label.textSize = if (choice.text == raw) 12f else 17f
+            label.setTextColor(if (i == 0 && choice.text != raw) Color.rgb(44, 102, 198)
+                else Color.rgb(33, 38, 45))
+            label.background = if (i == 0 && choice.text != raw) keyBackground(Color.WHITE, 6) else null
+        }
+        for (i in visible.size until candidateRow.childCount) {
+            candidateRow.getChildAt(i).visibility = View.GONE
         }
     }
 
@@ -1226,9 +1325,10 @@ class JarvisImeService : InputMethodService() {
         if (!::candidateRow.isInitialized) return
         lookupTimer?.let { main.removeCallbacks(it) }
         generation++
+        candidateFuture?.cancel(true)
         candidateQuery = ""
         currentCandidates = emptyList()
-        candidateRow.removeAllViews()
+        for (i in 0 until candidateRow.childCount) candidateRow.getChildAt(i).visibility = View.GONE
         candidatePanel.visibility = View.GONE
         toolbar.visibility = View.VISIBLE
         if (::composingLabel.isInitialized) {
@@ -1285,6 +1385,7 @@ class JarvisImeService : InputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        stopDeleteRepeat()
         composing = ""
         strokeCode = ""
         strokeGeneration++
@@ -1307,7 +1408,14 @@ class JarvisImeService : InputMethodService() {
         renderKeyboard()
     }
 
+    override fun onFinishInputView(finishingInput: Boolean) {
+        stopDeleteRepeat()
+        super.onFinishInputView(finishingInput)
+    }
+
     override fun onDestroy() {
+        stopDeleteRepeat()
+        candidateFuture?.cancel(true)
         if (receiverRegistered) {
             unregisterReceiver(voiceReceiver)
             receiverRegistered = false

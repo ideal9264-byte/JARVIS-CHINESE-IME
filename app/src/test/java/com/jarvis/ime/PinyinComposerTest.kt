@@ -155,6 +155,18 @@ class PinyinComposerTest {
             ", p95_ms=" + ordered[(ordered.size * 95 / 100).coerceAtMost(ordered.lastIndex)] / 1e6)
     }
 
+    @Test fun numericIndexPreparationDoesNotBlockFullPinyinLookup() {
+        val index = PinyinIndex.load(StringReader("你好: nǐ hǎo\n中国: zhōng guó\n"))
+        assertFalse(index.digitsReady)
+        assertTrue(index.findDigits(PinyinIndex.toDigits("nihao")).isEmpty())
+        assertTrue("你好" in index.findExact("nihao"))
+        index.prepareDigits()
+        assertTrue(index.digitsReady)
+        assertTrue("你好" in index.findDigits(PinyinIndex.toDigits("nihao")))
+        index.prepareDigits()
+        assertTrue("你好" in index.findExact("nihao"))
+    }
+
     @Test fun packagedDataContainsRealWordsAndCharacters() {
         fun asset(name: String): File = listOf(
             File("src/main/assets", name), File("app/src/main/assets", name)

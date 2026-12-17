@@ -37,6 +37,12 @@ class JarvisImeService : InputMethodService() {
     // 3: numeric keypad, 4: emoji, 5: clipboard.
     private var panel = 0
     private var menuPage = 0
+    @Volatile private var strokeIndex: StrokeIndex? = null
+    private var strokeCode = ""
+    @Volatile private var strokeGeneration = 0
+    private lateinit var strokeLabel: TextView
+    private lateinit var strokeChoices: LinearLayout
+    private val strokeWorker = Executors.newSingleThreadExecutor()
     private var nineKey = false
     private var singleHand = 0
     private var keyHeight = 49
@@ -391,6 +397,12 @@ class JarvisImeService : InputMethodService() {
                 }
                 main.post { if (composing.isNotEmpty()) refreshCandidates() }
                 // The IME uses the immutable index. Imported user words are queried separately.
+                try {
+                    strokeIndex = assets.open("stroke.dict.yaml").reader(Charsets.UTF_8).use { StrokeIndex.load(it) }
+                    main.post { if (panel == 13 && ::strokeLabel.isInitialized) updateStrokeChoices() }
+                } catch (e: Exception) {
+                    android.util.Log.e("JarvisIME", "Stroke dictionary load failed", e)
+                }
             }
         }
 
@@ -519,6 +531,10 @@ class JarvisImeService : InputMethodService() {
 
     private fun switchPanel(target: Int) {
         if (composing.isNotEmpty()) finishPinyin()
+        if (panel == 13 || target == 13) {
+            strokeGeneration++
+            strokeCode = ""
+        }
         if (target == 5 && panel != 5) visibleClipboard = captureClip()
         panel = target
         renderKeyboard()
@@ -679,6 +695,7 @@ class JarvisImeService : InputMethodService() {
             10 -> renderToolbarSettings()
             11 -> renderSizeSettings()
             12 -> renderHelp()
+            13 -> renderStroke()
         }
     }
 
@@ -821,7 +838,82 @@ class JarvisImeService : InputMethodService() {
         }
         keyArea.addView(row)
         simpleAction("手写（识别引擎尚未接入）") { runMenu("手写找字") }
-        simpleAction("笔画（词库尚未接入）") { notice("笔画输入尚未实现") }
+        simpleAction("笔画输入") { switchPanel(13) }
+    }
+
+    private fun renderStroke() {
+        header("五笔画输入", 7)
+        strokeLabel = TextView(this).apply {
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(35, 39, 47))
+        }
+        keyArea.addView(strokeLabel, LinearLayout.LayoutParams(-1, dp(29)))
+        val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        strokeChoices = makeRow()
+        scroll.addView(strokeChoices)
+        keyArea.addView(scroll, LinearLayout.LayoutParams(-1, dp(46)))
+        listOf(listOf("一 横" to 'h', "丨 竖" to 's', "丿 撇" to 'p'),
+            listOf("丶 点" to 'n', "𠃍 折" to 'z')).forEach { entries ->
+            val row = makeRow()
+            entries.forEach { (label, code) ->
+                addKey(row, label) {
+                    if (strokeCode.length < 48) strokeCode += code
+                    updateStrokeChoices()
+                }
+            }
+            if (entries.size == 2) addKey(row, "⌫", special = true) {
+                if (strokeCode.isNotEmpty()) {
+                    strokeCode = strokeCode.dropLast(1)
+                    updateStrokeChoices()
+                } else currentInputConnection?.deleteSurroundingText(1, 0)
+            }
+            keyArea.addView(row)
+        }
+        val row = makeRow()
+        addKey(row, "拼音", special = true) { switchPanel(0) }
+        addKey(row, "清空") { strokeCode = ""; updateStrokeChoices() }
+        addKey(row, "空格") { currentInputConnection?.commitText(" ", 1) }
+        keyArea.addView(row)
+        updateStrokeChoices()
+    }
+
+    private fun updateStrokeChoices() {
+        if (panel != 13 || !::strokeLabel.isInitialized) return
+        val query = strokeCode
+        val ticket = ++strokeGeneration
+        strokeLabel.text = if (query.isEmpty()) "按笔顺输入横、竖、撇、点、折" else
+            query.map { when (it) {
+                'h' -> "一"; 's' -> "丨"; 'p' -> "丿"; 'n' -> "丶"; else -> "𠃍"
+            } }.joinToString(" ")
+        strokeChoices.removeAllViews()
+        if (query.isEmpty()) return
+        val dict = strokeIndex
+        if (dict == null) {
+            strokeLabel.append("  ·  词库加载中")
+            return
+        }
+        if (strokeWorker.isShutdown) return
+        strokeWorker.execute {
+            if (ticket != strokeGeneration) return@execute
+            val candidates = dict.find(query) { index?.weight(it) ?: 0 }
+            main.post {
+                if (panel != 13 || ticket != strokeGeneration || strokeCode != query) return@post
+                strokeChoices.removeAllViews()
+                candidates.take(60).forEach { word ->
+                    val v = tool(word) {
+                        if (strokeCode == query) {
+                            currentInputConnection?.commitText(convert(word), 1)
+                            strokeCode = ""
+                            updateStrokeChoices()
+                        }
+                    }
+                    v.textSize = 20f
+                    strokeChoices.addView(v, LinearLayout.LayoutParams(dp(42), dp(42)))
+                }
+                if (candidates.isEmpty()) strokeLabel.append(" · 未找到")
+            }
+        }
     }
 
     private fun renderNineKey() {
@@ -1172,6 +1264,8 @@ class JarvisImeService : InputMethodService() {
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         composing = ""
+        strokeCode = ""
+        strokeGeneration++
         panel = 0
         shifted = false
         importedWords = emptyMap()
@@ -1197,6 +1291,7 @@ class JarvisImeService : InputMethodService() {
             receiverRegistered = false
         }
         lookupTimer?.let { main.removeCallbacks(it) }
+        strokeWorker.shutdownNow()
         decoder.shutdownNow()
         worker.execute { if (::lexicon.isInitialized) lexicon.close() }
         worker.shutdown()

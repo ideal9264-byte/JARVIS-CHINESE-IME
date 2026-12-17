@@ -195,6 +195,8 @@ class PinyinComposer(
         fun exact(k: String) = exactCache.getOrPut(k) { exactLookup(k).distinct() }
         fun all(k: String) = mixedCache.getOrPut(k) { lookup(k).distinct() }
 
+        val weightCache = HashMap<String, Int>()
+        fun weight(word: String) = weightCache.getOrPut(word) { frequency(word) }
         val cache = arrayOfNulls<List<Path>>(key.length + 1)
         fun resolve(start: Int): List<Path> {
             cache[start]?.let { return it }
@@ -211,14 +213,14 @@ class PinyinComposer(
                     val abbreviated = if (word !in full ||
                         (letters.length == 1 && letters[0] !in "aoe")) 1 else 0
                     val score = letters.length * 5 - 15 - rank * 5 +
-                        frequency(word) / 3 - abbreviated * 22 +
+                        weight(word) / 3 - abbreviated * 22 +
                         (if (word.length > 1) 18 + word.length * 5 else 0)
                     paths += Path(word, letters.length, score, abbreviated)
                     for (tail in tails) {
-                        // Allow multiple abbreviated words but penalize fragmentation.
-                        if (abbreviated + tail.abbreviated > 6) continue
+                        if (abbreviated + tail.abbreviated > 8) continue
+                        val boundary = weight(word.takeLast(1) + tail.text.take(1)) / 2
                         paths += Path(word + tail.text, letters.length + tail.consumed,
-                            score + tail.score - 18, abbreviated + tail.abbreviated)
+                            score + tail.score - 18 + boundary, abbreviated + tail.abbreviated)
                     }
                 }
             }
@@ -244,7 +246,7 @@ class PinyinComposer(
 
         val corrections = if (enableCorrection && full.isEmpty() &&
             key.length in 3..18 && key.any { it in "aeiouv" } &&
-            direct.isEmpty() && paths.none { it.consumed == key.length && it.abbreviated == 0 }) {
+            paths.none { it.consumed == key.length && it.abbreviated == 0 }) {
             corrections(key, ::exact)
         } else emptyList()
 
@@ -253,11 +255,14 @@ class PinyinComposer(
                 full.drop(5) + direct + combined + prefix.take(8)
         } else {
             // Real dictionary abbreviations outrank generated guesses.
-            direct.take(12) + complete.take(4) + combined.filter { it.consumed == key.length }.take(8) +
-                direct.drop(12).take(28) + corrections.take(4) + prefix.take(10) + direct + corrections + combined
+            val exactSentence = paths.filter { it.consumed == key.length && it.abbreviated == 0 }
+                .map { Choice(it.text, it.consumed) }
+            exactSentence.take(3) + direct.take(5) + corrections.take(4) + complete.take(4) +
+                combined.filter { it.consumed == key.length }.take(8) +
+                direct.drop(5).take(20) + prefix.take(10) + direct + corrections + combined
         }
-        return result.distinctBy { it.text to it.consumed }
-            .take((count - 1).coerceAtLeast(0)) + Choice(key, key.length)
+        return result.asSequence().distinctBy { it.text to it.consumed }
+            .take((count - 1).coerceAtLeast(0)).toList() + Choice(key, key.length)
     }
 
     private fun corrections(key: String, lookupExact: (String) -> List<String>): List<Choice> {

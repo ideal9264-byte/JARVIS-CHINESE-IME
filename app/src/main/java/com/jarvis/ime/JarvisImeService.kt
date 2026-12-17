@@ -22,6 +22,8 @@ import java.util.concurrent.Executors
 
 class JarvisImeService : InputMethodService() {
     private var composing = ""
+    private var englishMode = false
+    private var currentCandidates: List<String> = emptyList()
     private lateinit var candidate: TextView
     private lateinit var candidateRow: LinearLayout
     private lateinit var lexicon: LocalLexicon
@@ -32,9 +34,7 @@ class JarvisImeService : InputMethodService() {
     private val voiceReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val spoken = intent?.getStringExtra(VoiceInputActivity.EXTRA_TEXT) ?: return
-            currentInputConnection?.commitText(spoken, 1)
-            composing = ""
-            showDefaultCandidates()
+            commitText(spoken)
         }
     }
 
@@ -118,13 +118,14 @@ class JarvisImeService : InputMethodService() {
             gravity = Gravity.CENTER
         }
         bottom.addView(key("中/英") {
-            composing = ""
-            currentInputConnection?.finishComposingText()
+            if (composing.isNotEmpty()) commitText(composing)
+            englishMode = !englishMode
+            candidate.text = if (englishMode) "JARVIS · English" else "JARVIS · 中文"
             showDefaultCandidates()
         }, LinearLayout.LayoutParams(0, dp(48), 1.1f))
         bottom.addView(key("，") { commitText("，") },
             LinearLayout.LayoutParams(0, dp(48), 0.8f))
-        bottom.addView(key("空格") { commitText(" ") },
+        bottom.addView(key("空格") { handleSpace() },
             LinearLayout.LayoutParams(0, dp(48), 2.2f))
         bottom.addView(key("回车") {
             currentInputConnection?.sendKeyEvent(
@@ -156,10 +157,28 @@ class JarvisImeService : InputMethodService() {
 
     private fun typeCharacter(ch: Char) {
         if (!ch.isLetter()) return
-        composing += ch
+        val letter = ch.lowercaseChar()
+        if (englishMode) {
+            currentInputConnection?.commitText(letter.toString(), 1)
+            return
+        }
+        composing += letter
         candidate.text = composing
         currentInputConnection?.setComposingText(composing, 1)
         refreshCandidates()
+    }
+
+    private fun handleSpace() {
+        if (composing.isNotEmpty()) {
+            val best = currentCandidates.firstOrNull()
+            if (best != null) {
+                commitText(best)
+            } else {
+                commitText(composing)
+            }
+        } else {
+            currentInputConnection?.commitText(" ", 1)
+        }
     }
 
     private fun refreshCandidates() {
@@ -173,9 +192,14 @@ class JarvisImeService : InputMethodService() {
             mainHandler.post {
                 if (query != composing || !::candidateRow.isInitialized) return@post
                 candidateRow.removeAllViews()
-                candidateRow.addView(candidateChip(query) { commitText(query) })
-                results.forEach { item ->
-                    candidateRow.addView(candidateChip(item.word) { commitText(item.word) })
+                currentCandidates = results.map { it.word }.distinct()
+                if (currentCandidates.isEmpty()) {
+                    candidateRow.addView(candidateChip(query) { commitText(query) })
+                } else {
+                    currentCandidates.forEach { word ->
+                        candidateRow.addView(candidateChip(word) { commitText(word) })
+                    }
+                    candidateRow.addView(candidateChip("拼音") { commitText(query) })
                 }
             }
         }
@@ -195,7 +219,8 @@ class JarvisImeService : InputMethodService() {
 
     private fun showDefaultCandidates() {
         if (!::candidateRow.isInitialized) return
-        candidate.text = "JARVIS · 中文"
+        if (!englishMode) candidate.text = "JARVIS · 中文"
+        currentCandidates = emptyList()
         candidateRow.removeAllViews()
         listOf("你好", "谢谢", "好的", "再见").forEach { word ->
             candidateRow.addView(candidateChip(word) { commitText(word) })
@@ -203,19 +228,28 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun deleteCharacter() {
-        if (composing.isNotEmpty()) {
+        if (englishMode) {
+            currentInputConnection?.deleteSurroundingText(1, 0)
+        } else if (composing.isNotEmpty()) {
             composing = composing.dropLast(1)
             currentInputConnection?.setComposingText(composing, 1)
-            if (composing.isEmpty()) showDefaultCandidates() else refreshCandidates()
+            if (composing.isEmpty()) {
+                currentInputConnection?.finishComposingText()
+                showDefaultCandidates()
+            } else {
+                refreshCandidates()
+            }
         } else {
             currentInputConnection?.deleteSurroundingText(1, 0)
         }
     }
 
     private fun commitText(value: String) {
-        currentInputConnection?.commitText(value, 1)
+        val connection = currentInputConnection ?: return
+        connection.commitText(value, 1)
         composing = ""
-        currentInputConnection?.finishComposingText()
+        currentCandidates = emptyList()
+        connection.finishComposingText()
         showDefaultCandidates()
     }
 
@@ -236,6 +270,7 @@ class JarvisImeService : InputMethodService() {
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         composing = ""
+        currentCandidates = emptyList()
     }
 
     override fun onDestroy() {

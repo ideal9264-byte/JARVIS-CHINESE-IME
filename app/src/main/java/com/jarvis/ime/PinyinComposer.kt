@@ -11,7 +11,10 @@ class PinyinIndex private constructor(
     private val mixed: Map<String, List<String>>,
     private val frequencies: Map<String, Int>
 ) {
-    private val digits: Map<String, List<String>> by lazy {
+    @Volatile private var digits: Map<String, List<String>>? = null
+    val digitsReady: Boolean get() = digits != null
+    @Synchronized fun prepareDigits() {
+        if (digits != null) return
         val table = HashMap<String, MutableList<String>>()
         exact.forEach { (key, words) ->
             if (key.length <= 18) {
@@ -20,13 +23,12 @@ class PinyinIndex private constructor(
                 list.addAll(words.take(12))
             }
         }
-        table.mapValues { (_, words) ->
+        digits = table.mapValues { (_, words) ->
             words.distinct().sortedWith(compareByDescending<String> { weight(it) }
                 .thenBy { it.length }).take(60)
         }
     }
-    fun prepareDigits() { digits.size }
-    fun findDigits(key: String): List<String> = digits[key].orEmpty()
+    fun findDigits(key: String): List<String> = digits?.get(key).orEmpty()
 
     fun findExact(key: String): List<String> = exact[key].orEmpty()
     fun find(key: String): List<String> {

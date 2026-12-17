@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -24,6 +26,7 @@ class JarvisImeService : InputMethodService() {
     private lateinit var lexicon: LocalLexicon
     private val lexiconWorker = Executors.newSingleThreadExecutor()
     private var receiverRegistered = false
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val voiceReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -162,8 +165,8 @@ class JarvisImeService : InputMethodService() {
         val query = composing
         lexiconWorker.execute {
             val results = runCatching { lexicon.search(query, 8) }.getOrDefault(emptyList())
-            runOnUiThread {
-                if (query != composing || !::candidateRow.isInitialized) return@runOnUiThread
+            mainHandler.post {
+                if (query != composing || !::candidateRow.isInitialized) return@post
                 candidateRow.removeAllViews()
                 candidateRow.addView(candidateChip(query) { commitText(query) })
                 results.forEach { item ->

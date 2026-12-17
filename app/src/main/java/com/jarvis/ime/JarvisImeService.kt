@@ -206,7 +206,7 @@ class JarvisImeService : InputMethodService() {
     private lateinit var lexicon: LocalLexicon
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
-    private var receiverRegistered = false
+    
 
     // Fast, offline, curated core: usable immediately, including on the first launch
     // while the larger packaged dictionary is being imported in the background.
@@ -410,49 +410,24 @@ class JarvisImeService : InputMethodService() {
         "jt" to listOf("今天")
     )
 
-    private data class VoiceTarget(val token: String, val packageName: String, val fieldId: Int)
-    private var voiceTarget: VoiceTarget? = null
-    private var pendingVoice: String? = null
-    private val expireVoice = Runnable { pendingVoice = null; voiceTarget = null }
-
-    private fun deliverVoice() {
-        val text = pendingVoice ?: return
-        val target = voiceTarget ?: return
-        val editor = currentInputEditorInfo ?: return
-        val connection = currentInputConnection ?: return
-        if (!isInputViewShown || editor.packageName != target.packageName ||
-            editor.fieldId != target.fieldId || privateField()) return
-        pendingVoice = null
-        voiceTarget = null
-        main.removeCallbacks(expireVoice)
-        if (!connection.commitText(text, 1)) notice("语音文字未能输入，请重试")
-    }
-
-    private val voiceReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            val target = voiceTarget ?: return
-            if (intent?.getStringExtra("voice_session") != target.token) return
-            val spoken = intent.getStringExtra(VoiceInputActivity.EXTRA_TEXT)?.take(10000) ?: return
-            if (spoken.isBlank()) return
-            pendingVoice = spoken
-            main.removeCallbacks(expireVoice)
-            main.postDelayed(expireVoice, 30000L)
-            deliverVoice()
-        }
+    private val inlineVoice by lazy { InlineWhisper(this) }
+    private lateinit var voiceBar: LinearLayout
+    private lateinit var voiceStatus: TextView
+    private lateinit var voiceStop: TextView
+    private var voiceSession = 0
+    private var voiceActive = false
+    private fun cancelInlineVoice() {
+        if (!voiceActive) return
+        voiceSession++
+        voiceActive = false
+        inlineVoice.cancel()
+        if (::voiceBar.isInitialized) voiceBar.visibility = View.GONE
+        if (::toolbar.isInitialized) toolbar.visibility =
+            if (panel >= 6 || panel == 5 || composing.isNotEmpty()) View.GONE else View.VISIBLE
     }
 
     override fun onCreateInputView(): View {
         loadSettings()
-        if (!receiverRegistered) {
-            val filter = IntentFilter(VoiceInputActivity.ACTION_VOICE_TEXT)
-            if (Build.VERSION.SDK_INT >= 33) {
-                registerReceiver(voiceReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("DEPRECATION")
-                registerReceiver(voiceReceiver, filter)
-            }
-            receiverRegistered = true
-        }
         if (!::lexicon.isInitialized) {
             lexicon = LocalLexicon(this)
             worker.execute {
@@ -489,6 +464,21 @@ class JarvisImeService : InputMethodService() {
         }
         populateToolbar()
         root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(44)))
+        voiceBar = makeRow().apply { visibility = View.GONE }
+        voiceStatus = TextView(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            textSize = 14f
+            setSingleLine(true)
+            setPadding(dp(8), 0, dp(4), 0)
+            setTextColor(Color.rgb(35, 63, 105))
+        }
+        voiceBar.addView(voiceStatus, LinearLayout.LayoutParams(0, dp(44), 1f))
+        voiceStop = tool("结束") {
+            if (voiceActive) { voiceStop.isEnabled = false; inlineVoice.stop(); voiceStatus.text = "正在处理…" }
+        }
+        voiceBar.addView(voiceStop, LinearLayout.LayoutParams(dp(58), dp(40)))
+        voiceBar.addView(tool("取消") { cancelInlineVoice() }, LinearLayout.LayoutParams(dp(58), dp(40)))
+        root.addView(voiceBar, LinearLayout.LayoutParams(-1, dp(44)))
         candidatePanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -555,7 +545,10 @@ class JarvisImeService : InputMethodService() {
             }
             false
         }
-        view.setOnClickListener { action() }
+        view.setOnClickListener {
+            if (voiceActive && view !== voiceStop && (!::voiceBar.isInitialized || view.parent !== voiceBar)) cancelInlineVoice()
+            action()
+        }
     }
 
     private var repeatDelete: Runnable? = null
@@ -700,6 +693,7 @@ class JarvisImeService : InputMethodService() {
 
     private fun renderKeyboard() {
         if (!::keyArea.isInitialized) return
+        cancelInlineVoice()
         keyArea.removeAllViews()
         keyArea.setOnTouchListener(null)
         toolbar.visibility = if (panel >= 6 || panel == 5 || composing.isNotEmpty()) View.GONE else View.VISIBLE
@@ -880,7 +874,7 @@ class JarvisImeService : InputMethodService() {
         val entries = listOf("☷" to "菜单") +
             toolbarItems.map { name ->
                 (when (name) {
-                    "语音输入" -> "♩"; "表情" -> "☺"; "剪贴板" -> "✂"
+                    "语音输入" -> "🎙"; "表情" -> "☺"; "剪贴板" -> "✂"
                     "手写找字" -> "✎"; "常用语" -> "▣"; "翻译" -> "文A"
                     else -> name
                 }) to name
@@ -1440,6 +1434,7 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun deleteCharacter() {
+        cancelInlineVoice()
         if (composing.isNotEmpty() && !englishMode) {
             composing = composing.dropLast(1)
             if (composing.isEmpty()) {
@@ -1479,15 +1474,41 @@ class JarvisImeService : InputMethodService() {
     private fun launchVoiceInput() {
         val editor = currentInputEditorInfo ?: return
         if (privateField()) { notice("隐私输入框不支持录音"); return }
+        if (voiceActive) return
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            startActivity(Intent(this, VoiceInputActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
         if (composing.isNotEmpty()) finishPinyin()
-        pendingVoice = null
-        main.removeCallbacks(expireVoice)
-        val token = java.util.UUID.randomUUID().toString()
-        voiceTarget = VoiceTarget(token, editor.packageName ?: return, editor.fieldId)
-        main.postDelayed(expireVoice, 600000L)
-        startActivity(Intent(this, VoiceInputActivity::class.java)
-            .putExtra("voice_session", token)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        if (panel != 0) { panel = 0; renderKeyboard() }
+        val ticket = ++voiceSession
+        val targetPackage = editor.packageName
+        val targetField = editor.fieldId
+        voiceActive = true
+        toolbar.visibility = View.GONE
+        candidatePanel.visibility = View.GONE
+        voiceBar.visibility = View.VISIBLE
+        voiceStatus.text = "正在准备语音模型…"
+        voiceStop.isEnabled = true
+        inlineVoice.start({ message ->
+            if (voiceActive && ticket == voiceSession) voiceStatus.text = message
+        }, { text, error ->
+            if (voiceActive && ticket == voiceSession) {
+                voiceActive = false
+                voiceBar.visibility = View.GONE
+                toolbar.visibility = View.VISIBLE
+                val now = currentInputEditorInfo
+                if (error != null) notice(error)
+                else if (text.isNullOrBlank()) notice("没有识别到内容")
+                else if (isInputViewShown && now?.packageName == targetPackage &&
+                    now?.fieldId == targetField && !privateField()) {
+                    val simplified = if (Build.VERSION.SDK_INT >= 29) runCatching {
+                        android.icu.text.Transliterator.getInstance("Traditional-Simplified").transliterate(text)
+                    }.getOrDefault(text) else text
+                    commitText(convert(simplified))
+                }
+            }
+        })
     }
 
     private fun launchVoiceInfo() {
@@ -1497,6 +1518,7 @@ class JarvisImeService : InputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        cancelInlineVoice()
         stopDeleteRepeat()
         composing = ""
         strokeCode = ""
@@ -1518,24 +1540,20 @@ class JarvisImeService : InputMethodService() {
         super.onStartInputView(info, restarting)
         clearCandidates()
         renderKeyboard()
-        main.post { deliverVoice() }
+        // Voice results are scoped to the visible editor; no delayed insertion.
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        cancelInlineVoice()
         stopDeleteRepeat()
         super.onFinishInputView(finishingInput)
     }
 
     override fun onDestroy() {
         stopDeleteRepeat()
-        main.removeCallbacks(expireVoice)
-        pendingVoice = null
-        voiceTarget = null
+        cancelInlineVoice()
+        inlineVoice.close()
         candidateFuture?.cancel(true)
-        if (receiverRegistered) {
-            unregisterReceiver(voiceReceiver)
-            receiverRegistered = false
-        }
         lookupTimer?.let { main.removeCallbacks(it) }
         strokeWorker.shutdownNow()
         decoder.shutdownNow()

@@ -23,9 +23,9 @@ class VoiceModelActivity : Activity() {
             val p = (24 * resources.displayMetrics.density).toInt()
             setPadding(p, p, p, p)
         }
-        root.addView(TextView(this).apply { text = "Whisper 离线中文语音"; textSize = 23f })
+        root.addView(TextView(this).apply { text = "SenseVoice 离线中文 / 粤语"; textSize = 23f })
         root.addView(TextView(this).apply {
-            text = "首次下载约 370 MB。建议使用 Wi-Fi。每 8 MiB 校验并保存，暂停或断网后可以继续。模型安装完成后，录音和识别均在本地处理。"
+            text = "首次下载约 230 MB（实际以模型大小为准）。建议使用 Wi-Fi。每 8 MiB 校验并保存，暂停或断网后可以继续。模型安装完成后，录音和识别均在本地处理。"
             textSize = 15f
         })
         status = TextView(this)
@@ -45,14 +45,14 @@ class VoiceModelActivity : Activity() {
         refresh()
     }
     private fun refresh() {
-        val ready = VoiceModelStore.ready(this)
+        val ready = DialectModelStore.ready(this)
         status.text = if (ready) "已安装，无需重新下载" else "尚未安装，点击开始或继续下载"
         bar.progress = if (ready) 100 else bar.progress
         button.text = if (ready) "模型已就绪" else "开始 / 继续下载"
         button.isEnabled = !ready
     }
     private fun startDownload() {
-        if (running || VoiceModelStore.ready(this)) return
+        if (running || DialectModelStore.ready(this)) return
         running = true
         paused = false
         button.text = "暂停下载"
@@ -60,7 +60,7 @@ class VoiceModelActivity : Activity() {
         worker.execute {
             var error: String? = null
             try {
-                VoiceModelStore.download(applicationContext, { paused }) { pct, message ->
+                DialectModelStore.download(applicationContext, { paused }) { pct, message ->
                     runOnUiThread {
                         if (!isDestroyed) { bar.progress = pct; status.text = "$pct% · $message" }
                     }

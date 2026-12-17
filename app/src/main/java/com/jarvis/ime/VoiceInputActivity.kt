@@ -68,7 +68,9 @@ class VoiceInputActivity : Activity(), RecognitionListener {
             setOnClickListener {
                 val value = preview.text.toString().trim()
                 if (value.isNotBlank() && !recording && !stopping) {
-                    sendBroadcast(Intent(ACTION_VOICE_TEXT).setPackage(packageName).putExtra(EXTRA_TEXT, value))
+                    sendBroadcast(Intent(ACTION_VOICE_TEXT).setPackage(packageName)
+                        .putExtra("voice_session", intent.getStringExtra("voice_session"))
+                        .putExtra(EXTRA_TEXT, value))
                     finish()
                 }
             }

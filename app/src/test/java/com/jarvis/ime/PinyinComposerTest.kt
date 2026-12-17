@@ -115,6 +115,15 @@ class PinyinComposerTest {
         assertEquals("你好", composer.choices("nihao").first().text)
     }
 
+    @Test fun typoInsideSentencePreservesCorrectWords() {
+        val dict = mapOf("women" to listOf("我们"), "jintian" to listOf("今天"), "qu" to listOf("去"), "wan" to listOf("玩"))
+        val composer = PinyinComposer({ dict[it].orEmpty() }, { dict[it].orEmpty() }, enableCorrection = true)
+        val input = "womenjintiamquwan"
+        val choices = composer.choices(input)
+        assertTrue(choices.any { it.text == "我们今天去玩" && it.consumed == input.length })
+        assertEquals("我们今天去玩", composer.choices("womenjintianquwan").first().text)
+    }
+
     @Test fun packagedDataContainsRealWordsAndCharacters() {
         fun asset(name: String): File = listOf(
             File("src/main/assets", name), File("app/src/main/assets", name)

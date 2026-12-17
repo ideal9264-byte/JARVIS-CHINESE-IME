@@ -30,7 +30,7 @@ class JarvisImeService : InputMethodService() {
             setPadding(10, 4, 10, 4)
         }
         top.addView(candidate, LinearLayout.LayoutParams(0, 42, 1f))
-        top.addView(key("语音") { launchVoiceInfo() }, LinearLayout.LayoutParams(0, 42, 1f))
+        top.addView(key("语音") { launchVoiceInput() }, LinearLayout.LayoutParams(0, 42, 1f))
         top.addView(key("AI") { launchVoiceInfo() }, LinearLayout.LayoutParams(0, 42, 1f))
         root.addView(top)
 
@@ -105,9 +105,9 @@ class JarvisImeService : InputMethodService() {
         candidate.text = "JARVIS · 中文"
     }
 
-    private fun launchVoiceInfo() {
-        val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return
-        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    private fun launchVoiceInput() {
+        val intent = android.content.Intent(this, VoiceInputActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(intent)
     }
 

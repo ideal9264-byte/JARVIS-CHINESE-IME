@@ -29,6 +29,7 @@ class PinyinIndex private constructor(
 
     fun findExact(key: String): List<String> = exact[key].orEmpty()
     fun find(key: String): List<String> = exact[key].orEmpty() + mixed[key].orEmpty()
+    fun findAbbreviation(key: String): List<String> = mixed[key].orEmpty()
     fun weight(word: String): Int =
         (ln(1.0 + (frequencies[word] ?: 0)) * 3.0).toInt().coerceAtMost(44)
     val keyCount: Int get() = exact.size + mixed.size
@@ -65,6 +66,7 @@ class PinyinIndex private constructor(
             val counts = HashMap<Pair<String, String>, Int>()
             val readings = HashMap<Char, MutableSet<String>>()
             val knownWords = HashSet<String>()
+            val readingWeights = HashMap<Char, MutableMap<String, Int>>()
             val whitespace = Regex("\\s+")
             fun corpus(word: String): Int =
                 (ln(1.0 + (frequencies[word] ?: 0)) * 32).toInt()
@@ -109,6 +111,8 @@ class PinyinIndex private constructor(
                         val pair = syllable to word[i].toString()
                         counts[pair] = (counts[pair] ?: 0) + 1
                         readings.getOrPut(word[i]) { HashSet() }.add(syllable)
+                        val weights = readingWeights.getOrPut(word[i]) { HashMap() }
+                        weights[syllable] = (weights[syllable] ?: 0) + 1
                     }
                 }
             }
@@ -124,7 +128,12 @@ class PinyinIndex private constructor(
                         val syllable = plain(reading.trim())
                         if (syllable.isNotEmpty()) {
                             add(exact, syllable, word, corpus(word) + 10 - minOf(i, 9))
-                            if (word.length == 1) readings.getOrPut(word[0]) { HashSet() }.add(syllable)
+                            if (word.length == 1) {
+                                readings.getOrPut(word[0]) { HashSet() }.add(syllable)
+                                val weights = readingWeights.getOrPut(word[0]) { HashMap() }
+                                weights[syllable] = (weights[syllable] ?: 0) + if (i == 0) 3 else 1
+                                add(mixed, syllable.take(1), word, corpus(word) - 65 - minOf(i, 9))
+                            }
                         }
                     }
                 }
@@ -135,12 +144,25 @@ class PinyinIndex private constructor(
                 add(exact, syllable, word, score)
                 add(mixed, syllable.take(1), word, score - 60)
             }
-            // Supplement common vocabulary missing from the pronunciation list.
-            // Only derive words whose characters all have unambiguous readings.
+            // Cover corpus words missing from the pronunciation list, including
+            // polyphonic characters. Keep the search bounded to plausible readings.
             frequencies.forEach { (word, weight) ->
-                if (weight < 80 || word.length !in 2..8 || word in knownWords) return@forEach
-                val syllables = word.map { readings[it]?.singleOrNull() ?: "" }
-                if (syllables.all { it.isNotEmpty() }) phrase(word, syllables)
+                if (weight < 20 || word.length !in 2..8 || word in knownWords ||
+                    !word.all { it in '\u3400'..'\u9fff' }) return@forEach
+                val options = word.map { ch ->
+                    readings[ch].orEmpty().sortedWith(compareByDescending<String> {
+                        readingWeights[ch]?.get(it) ?: 0
+                    }.thenBy { it }).take(2)
+                }
+                if (options.any { it.isEmpty() }) return@forEach
+                val primary = options.map { it.first() }
+                phrase(word, primary)
+                // Add at most two alternate readings for frequent words.
+                if (weight >= 500) {
+                    options.indices.filter { options[it].size > 1 }.take(2).forEach { i ->
+                        phrase(word, primary.toMutableList().apply { this[i] = options[i][1] })
+                    }
+                }
             }
             fun freeze(table: Map<String, List<Ranked>>, cap: Int): Map<String, List<String>> =
                 table.mapValues { (_, ranked) ->
@@ -148,7 +170,7 @@ class PinyinIndex private constructor(
                         .thenBy { it.word.length }.thenBy { it.word })
                         .map { it.word }.distinct().take(cap)
                 }
-            return PinyinIndex(freeze(exact, 180), freeze(mixed, 24), frequencies)
+            return PinyinIndex(freeze(exact, 180), freeze(mixed, 96), frequencies)
         }
     }
 }
@@ -181,12 +203,12 @@ class PinyinComposer(
                 if (Thread.currentThread().isInterrupted) return emptyList()
                 val letters = key.substring(start, end)
                 val full = exact(letters)
-                val options = if (full.isNotEmpty()) full.take(5) else all(letters).take(3)
+                val options = (full.take(5) + all(letters).filter { it !in full }.take(4)).distinct()
                 if (options.isEmpty()) continue
-                val abbreviated = if (full.isEmpty() ||
-                    (letters.length == 1 && letters[0] !in "aoe")) 1 else 0
                 val tails = if (end < key.length) resolve(end).take(5) else emptyList()
                 for ((rank, word) in options.withIndex()) {
+                    val abbreviated = if (word !in full ||
+                        (letters.length == 1 && letters[0] !in "aoe")) 1 else 0
                     val score = letters.length * 5 - 15 - rank * 5 +
                         frequency(word) / 3 - abbreviated * 22 +
                         (if (word.length > 1) 18 + word.length * 5 else 0)
@@ -200,7 +222,7 @@ class PinyinComposer(
                 }
             }
             val result = paths.sortedWith(compareByDescending<Path> { it.consumed }
-                .thenByDescending { it.score }).distinctBy { it.text to it.consumed }.take(8)
+                .thenByDescending { it.score }).distinctBy { it.text to it.consumed }.take(12)
             cache[start] = result
             return result
         }
@@ -226,12 +248,12 @@ class PinyinComposer(
         } else emptyList()
 
         val result = if (full.isNotEmpty()) {
-            full.take(6) + complete.take(2) + full.drop(6) +
-                prefix.take(8) + direct + combined
+            full.take(5) + direct.filter { it !in full }.take(8) + complete.take(4) +
+                full.drop(5) + direct + combined + prefix.take(8)
         } else {
             // Real dictionary abbreviations outrank generated guesses.
-            direct.take(8) + complete.take(4) + combined.filter { it.consumed == key.length }.take(5) +
-                corrections.take(4) + prefix.take(10) + direct + corrections + combined
+            direct.take(12) + complete.take(4) + combined.filter { it.consumed == key.length }.take(8) +
+                direct.drop(12).take(28) + corrections.take(4) + prefix.take(10) + direct + corrections + combined
         }
         return result.distinctBy { it.text to it.consumed }
             .take((count - 1).coerceAtLeast(0)) + Choice(key, key.length)

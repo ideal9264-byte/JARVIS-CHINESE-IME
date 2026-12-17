@@ -194,6 +194,18 @@ class PinyinComposer(
     fun choices(raw: String, count: Int = 60): List<Choice> {
         val key = raw.lowercase(Locale.ROOT).take(80)
         if (key.isBlank()) return emptyList()
+        // A short exact syllable does not need sentence segmentation or typo search.
+        if (key.length <= 2) {
+            val full = exactLookup(key)
+            val direct = lookup(key)
+            if (full.isNotEmpty() || direct.isNotEmpty()) {
+                val prefixes = if (key.length == 2) exactLookup(key.take(1)).take(4)
+                    .map { Choice(it, 1) } else emptyList()
+                return ((full + direct).asSequence().distinct().map { Choice(it, key.length) } +
+                    prefixes.asSequence()).distinctBy { it.text to it.consumed }
+                    .take((count - 1).coerceAtLeast(0)).toList() + Choice(key, key.length)
+            }
+        }
         val exactCache = HashMap<String, List<String>>()
         val mixedCache = HashMap<String, List<String>>()
         fun exact(k: String) = exactCache.getOrPut(k) { exactLookup(k).distinct() }
@@ -206,7 +218,16 @@ class PinyinComposer(
         fun resolve(start: Int): List<Path> {
             cache[start]?.let { return it }
             if (start == key.length || Thread.currentThread().isInterrupted) return emptyList()
+            // Bound the intermediate beam so long strings do not create a large
+            // temporary heap. Keep the best-scoring paths and deduplicate them.
             val paths = ArrayList<Path>()
+            fun compact() {
+                if (paths.size < 96) return
+                val best = paths.sortedWith(pathOrder).asSequence()
+                    .distinctBy { it.text to it.consumed }.take(16).toList()
+                paths.clear()
+                paths.addAll(best)
+            }
             for (end in (start + 1)..minOf(key.length, start + 20)) {
                 if (Thread.currentThread().isInterrupted) return emptyList()
                 val letters = key.substring(start, end)
@@ -228,6 +249,7 @@ class PinyinComposer(
                         paths += Path(word + tail.text, letters.length + tail.consumed,
                             score + tail.score - 18 + boundary, abbreviated + tail.abbreviated)
                     }
+                    compact()
                 }
             }
             val result = paths.sortedWith(pathOrder).asSequence().distinctBy { it.text to it.consumed }.take(12).toList()

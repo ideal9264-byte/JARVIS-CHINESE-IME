@@ -60,7 +60,7 @@ class JarvisImeService : InputMethodService() {
             setPadding(dp(4), dp(6), dp(4), dp(8))
             setBackgroundColor(Color.rgb(238, 240, 246))
             minimumHeight = dp(280)
-            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
 
         val top = LinearLayout(this).apply {

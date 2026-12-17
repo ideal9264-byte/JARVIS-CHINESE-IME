@@ -3,6 +3,7 @@
         android:allowBackup="false"
         android:label="JARVIS 中文输入法"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".VoiceInputActivity" android:exported="false" />
         <activity
             android:name=".MainActivity"
             android:exported="true">

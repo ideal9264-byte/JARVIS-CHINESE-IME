@@ -1326,7 +1326,7 @@ class JarvisImeService : InputMethodService() {
         var tries = 0
         while (composing.isNotEmpty() && tries++ < 16) {
             val before = composing
-            val choice = (if (candidateQuery == composing) currentCandidates else getChoices(composing)).firstOrNull()
+            val choice = immediateChoices(composing).firstOrNull()
             if (choice == null || choice.text == composing || choice.consumed <= 0) {
                 commitText(composing)
                 break
@@ -1338,7 +1338,7 @@ class JarvisImeService : InputMethodService() {
 
     private fun handleSpace() {
         if (composing.isNotEmpty()) {
-            val choice = (if (candidateQuery == composing) currentCandidates else getChoices(composing)).firstOrNull { it.text != composing }
+            val choice = immediateChoices(composing).firstOrNull { it.text != composing }
             if (choice != null) commitChoice(choice) else if (index != null) commitText(composing)
         } else {
             currentInputConnection?.commitText(" ", 1)
@@ -1349,6 +1349,14 @@ class JarvisImeService : InputMethodService() {
     @Volatile private var generation = 0
     private var candidateQuery = ""
     private var candidateFuture: java.util.concurrent.Future<*>? = null
+    // Bounded direct lookup for space/enter when background decoding has not finished.
+    private fun immediateChoices(query: String): List<PinyinComposer.Choice> {
+        if (candidateQuery == query) return currentCandidates
+        val dict = index
+        val words = if (query.all { it in '2'..'9' }) dict?.findDigits(query).orEmpty()
+        else basicWords[query].orEmpty() + dict?.find(query).orEmpty()
+        return words.distinct().take(24).map { PinyinComposer.Choice(it, query.length) }
+    }
     private fun getChoices(query: String, imported: Map<String, List<String>> = emptyMap(), correction: Boolean = false): List<PinyinComposer.Choice> {
         val dictionary = index
         fun prioritize(words: List<String>): List<String> = if (!learnEnabled) words.distinct() else
@@ -1373,6 +1381,10 @@ class JarvisImeService : InputMethodService() {
         val query = composing
         val ticket = ++generation
         composingLabel.text = query
+        // Do not allow a selection from an earlier query.
+        if (candidateQuery != query) {
+            for (i in 0 until candidateRow.childCount) candidateRow.getChildAt(i).isEnabled = false
+        }
         toolbar.visibility = View.GONE
         candidatePanel.visibility = View.VISIBLE
         lookupTimer?.let { main.removeCallbacks(it) }
@@ -1395,7 +1407,7 @@ class JarvisImeService : InputMethodService() {
             })
         }
         lookupTimer = scheduled
-        main.postDelayed(scheduled, 16L)
+        main.postDelayed(scheduled, 20L)
     }
 
     private fun showCandidates(choices: List<PinyinComposer.Choice>, raw: String) {
@@ -1404,7 +1416,7 @@ class JarvisImeService : InputMethodService() {
         toolbar.visibility = View.GONE
         candidatePanel.visibility = View.VISIBLE
         candidateScroll.scrollTo(0, 0)
-        val visible = choices.take(if (superSuggest) 96 else 64)
+        val visible = choices.take(if (superSuggest) 32 else 24)
         visible.forEachIndexed { i, choice ->
             val label = (candidateRow.getChildAt(i) as? TextView) ?: TextView(this).apply {
                 gravity = Gravity.CENTER
@@ -1415,6 +1427,7 @@ class JarvisImeService : InputMethodService() {
                 candidateRow.addView(this, LinearLayout.LayoutParams(-2, dp(30)))
             }
             label.visibility = View.VISIBLE
+            label.isEnabled = true
             label.tag = choice
             label.text = if (choice.text == raw) "原拼音" else convert(choice.text)
             label.textSize = if (choice.text == raw) 12f else 17f

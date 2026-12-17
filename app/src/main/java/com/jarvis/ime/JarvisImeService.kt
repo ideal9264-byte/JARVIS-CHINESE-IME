@@ -460,13 +460,15 @@ class JarvisImeService : InputMethodService() {
             lexicon = LocalLexicon(this)
             worker.execute {
                 try {
-                    index = assets.open("phrase_pinyin.txt").reader(Charsets.UTF_8).use { phrases ->
+                    val loaded = assets.open("phrase_pinyin.txt").reader(Charsets.UTF_8).use { phrases ->
                         assets.open("character_pinyin.txt").reader(Charsets.UTF_8).use { characters ->
                             assets.open("word_frequency.txt").reader(Charsets.UTF_8).use { frequencies ->
                                 PinyinIndex.load(phrases, characters, frequencies)
                             }
                         }
                     }
+                    loaded.prepareDigits()
+                    index = loaded
                 } catch (e: Exception) {
                     android.util.Log.e("JarvisIME", "Offline dictionary load failed", e)
                 }
@@ -1345,7 +1347,8 @@ class JarvisImeService : InputMethodService() {
         }
     }
 
-    private val decoder = Executors.newSingleThreadExecutor()
+    private val decoder = java.util.concurrent.ThreadPoolExecutor(1, 1, 0L,
+        java.util.concurrent.TimeUnit.MILLISECONDS, java.util.concurrent.LinkedBlockingQueue<Runnable>())
     @Volatile private var generation = 0
     private var candidateQuery = ""
     private var candidateFuture: java.util.concurrent.Future<*>? = null
@@ -1389,6 +1392,7 @@ class JarvisImeService : InputMethodService() {
         candidatePanel.visibility = View.VISIBLE
         lookupTimer?.let { main.removeCallbacks(it) }
         candidateFuture?.cancel(true)
+        decoder.purge()
         val scheduled = Runnable {
             if (decoder.isShutdown) return@Runnable
             candidateFuture = decoder.submit(Runnable decode@ {

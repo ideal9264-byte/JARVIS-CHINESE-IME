@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
@@ -14,7 +15,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
-import android.widget.Button
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -23,14 +23,126 @@ import java.util.concurrent.Executors
 class JarvisImeService : InputMethodService() {
     private var composing = ""
     private var englishMode = false
+    private var symbolMode = false
+    private var shifted = false
     private var currentCandidates: List<String> = emptyList()
-    private lateinit var candidate: TextView
+    private lateinit var composingLabel: TextView
     private lateinit var candidateRow: LinearLayout
     private lateinit var candidateScroll: HorizontalScrollView
+    private lateinit var keyArea: LinearLayout
     private lateinit var lexicon: LocalLexicon
-    private val lexiconWorker = Executors.newSingleThreadExecutor()
+    private val worker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
     private var receiverRegistered = false
-    private val mainHandler = Handler(Looper.getMainLooper())
+
+    // Fast, offline, curated core: usable immediately, including on the first launch
+    // while the larger packaged dictionary is being imported in the background.
+    private val basicWords = linkedMapOf(
+        "ni" to listOf("你", "尼", "呢"),
+        "hao" to listOf("好", "号", "浩"),
+        "nihao" to listOf("你好"),
+        "wo" to listOf("我", "握", "窝"),
+        "women" to listOf("我们"),
+        "men" to listOf("们", "门"),
+        "zhong" to listOf("中", "种", "重"),
+        "guo" to listOf("国", "过", "果"),
+        "zhongguo" to listOf("中国"),
+        "shi" to listOf("是", "时", "事", "十"),
+        "de" to listOf("的", "得", "地"),
+        "bu" to listOf("不", "步", "部"),
+        "xing" to listOf("行", "星", "型"),
+        "buxing" to listOf("不行"),
+        "buyao" to listOf("不要"),
+        "bushi" to listOf("不是"),
+        "mei" to listOf("没", "美", "每"),
+        "meiyou" to listOf("没有"),
+        "you" to listOf("有", "又", "友"),
+        "he" to listOf("和", "河", "何"),
+        "zai" to listOf("在", "再"),
+        "zhe" to listOf("这", "着"),
+        "zhege" to listOf("这个"),
+        "ge" to listOf("个", "哥", "各"),
+        "na" to listOf("那", "哪", "拿"),
+        "nage" to listOf("那个"),
+        "ta" to listOf("他", "她", "它"),
+        "ren" to listOf("人", "认"),
+        "da" to listOf("大", "打", "达"),
+        "xiao" to listOf("小", "笑", "晓"),
+        "dui" to listOf("对", "队"),
+        "cuo" to listOf("错", "措"),
+        "ke" to listOf("可", "课"),
+        "keyi" to listOf("可以"),
+        "yi" to listOf("一", "已", "以"),
+        "er" to listOf("二", "而", "儿"),
+        "san" to listOf("三"),
+        "si" to listOf("四", "思", "死"),
+        "wu" to listOf("五", "无", "物"),
+        "liu" to listOf("六", "流"),
+        "qi" to listOf("七", "起", "气"),
+        "ba" to listOf("吧", "把", "八"),
+        "jiu" to listOf("九", "就", "久"),
+        "ling" to listOf("零", "领"),
+        "xie" to listOf("谢", "写", "些"),
+        "xiexie" to listOf("谢谢"),
+        "zaijian" to listOf("再见"),
+        "jian" to listOf("见", "件", "间"),
+        "tian" to listOf("天", "田"),
+        "jintian" to listOf("今天"),
+        "mingtian" to listOf("明天"),
+        "zuotian" to listOf("昨天"),
+        "jin" to listOf("今", "近"),
+        "ming" to listOf("明", "名"),
+        "yao" to listOf("要", "药"),
+        "xiang" to listOf("想", "向", "像"),
+        "shuo" to listOf("说", "硕"),
+        "kan" to listOf("看", "刊"),
+        "ting" to listOf("听", "停"),
+        "chi" to listOf("吃", "迟"),
+        "fan" to listOf("饭", "反"),
+        "chifan" to listOf("吃饭"),
+        "shui" to listOf("水", "谁", "睡"),
+        "shuijiao" to listOf("睡觉"),
+        "jiao" to listOf("叫", "教", "交"),
+        "lai" to listOf("来", "赖"),
+        "qu" to listOf("去", "区"),
+        "hui" to listOf("会", "回", "灰"),
+        "huijia" to listOf("回家"),
+        "jia" to listOf("家", "加", "价"),
+        "gong" to listOf("工", "公", "共"),
+        "gongzuo" to listOf("工作"),
+        "zuo" to listOf("做", "作", "坐"),
+        "xue" to listOf("学", "雪"),
+        "xuexi" to listOf("学习"),
+        "sheng" to listOf("生", "声", "省"),
+        "xuesheng" to listOf("学生"),
+        "lao" to listOf("老", "劳"),
+        "laoshi" to listOf("老师"),
+        "peng" to listOf("朋"),
+        "pengyou" to listOf("朋友"),
+        "ai" to listOf("爱", "哎"),
+        "gaoxing" to listOf("高兴"),
+        "hen" to listOf("很", "狠"),
+        "henhao" to listOf("很好"),
+        "haohao" to listOf("好好"),
+        "ma" to listOf("吗", "妈", "马"),
+        "ne" to listOf("呢"),
+        "a" to listOf("啊"),
+        "woaini" to listOf("我爱你"),
+        "shijian" to listOf("时间"),
+        "shouji" to listOf("手机"),
+        "shuru" to listOf("输入"),
+        "shurufa" to listOf("输入法"),
+        "pinyin" to listOf("拼音"),
+        "hanzi" to listOf("汉字"),
+        "zhongwen" to listOf("中文"),
+        "yingwen" to listOf("英文"),
+        "ceshi" to listOf("测试"),
+        "yuyin" to listOf("语音"),
+        "zaoshang" to listOf("早上"),
+        "wanshang" to listOf("晚上"),
+        "wanan" to listOf("晚安"),
+        "zaoan" to listOf("早安")
+    )
 
     private val voiceReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -50,198 +162,245 @@ class JarvisImeService : InputMethodService() {
             }
             receiverRegistered = true
         }
-
         if (!::lexicon.isInitialized) {
             lexicon = LocalLexicon(this)
-            lexiconWorker.execute { runCatching { lexicon.importBundledDictionary() } }
+            worker.execute { runCatching { lexicon.importBundledDictionary() } }
         }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(4), dp(6), dp(4), dp(8))
-            setBackgroundColor(Color.rgb(238, 240, 246))
-            // InputMethodService can measure MATCH_PARENT against a very short initial window.
-            // Give the keyboard a predictable full height so it cannot collapse to a thin strip.
-            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            setPadding(dp(3), dp(4), dp(3), dp(7))
+            setBackgroundColor(Color.rgb(220, 224, 233))
         }
-
-        val top = LinearLayout(this).apply {
+        val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        candidate = TextView(this).apply {
-            text = "JARVIS · 中文"
+        composingLabel = TextView(this).apply {
+            text = "JARVIS · 拼音"
             textSize = 15f
-            setTextColor(Color.DKGRAY)
+            setTextColor(Color.rgb(64, 71, 85))
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(10, 4, 10, 4)
+            setPadding(dp(12), 0, 0, 0)
+            typeface = Typeface.DEFAULT_BOLD
         }
-        top.addView(candidate, LinearLayout.LayoutParams(0, dp(42), 1f))
-        top.addView(key("语音") { launchVoiceInput() }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        top.addView(key("AI") { launchVoiceInfo() }, LinearLayout.LayoutParams(0, dp(42), 1f))
-        root.addView(top)
+        toolbar.addView(composingLabel, LinearLayout.LayoutParams(0, dp(40), 1f))
+        toolbar.addView(tool("语音") { launchVoiceInput() },
+            LinearLayout.LayoutParams(dp(60), dp(36)))
+        toolbar.addView(tool("AI") { launchVoiceInfo() },
+            LinearLayout.LayoutParams(dp(48), dp(36)))
+        root.addView(toolbar)
 
         candidateScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
+            fillViewport = true
+            visibility = View.GONE
         }
         candidateRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         candidateScroll.addView(candidateRow)
-        root.addView(candidateScroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42)))
-        showDefaultCandidates()
+        root.addView(candidateScroll, LinearLayout.LayoutParams(-1, dp(44)))
 
-        val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
-        rows.forEachIndexed { index, letters ->
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-            }
-            if (index == 2) {
-                row.addView(key("?123") { commitText("123") },
-                    LinearLayout.LayoutParams(0, dp(56), 1.2f))
-            }
-            letters.forEach { ch ->
-                row.addView(key(ch.toString()) { typeCharacter(ch) },
-                    LinearLayout.LayoutParams(0, dp(56), 1f).apply {
-                        setMargins(dp(2), dp(3), dp(2), dp(3))
-                    })
-            }
-            if (index == 2) {
-                row.addView(key("⌫") { deleteCharacter() },
-                    LinearLayout.LayoutParams(0, dp(56), 1.2f))
-            }
-            root.addView(row)
-        }
-
-        val bottom = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        bottom.addView(key("中/英") {
-            if (composing.isNotEmpty()) commitText(composing)
-            englishMode = !englishMode
-            candidate.text = if (englishMode) "JARVIS · English" else "JARVIS · 中文"
-            showDefaultCandidates()
-        }, LinearLayout.LayoutParams(0, dp(56), 1.1f))
-        bottom.addView(key("，") { commitText("，") },
-            LinearLayout.LayoutParams(0, dp(56), 0.8f))
-        bottom.addView(key("空格") { handleSpace() },
-            LinearLayout.LayoutParams(0, dp(56), 2.2f))
-        bottom.addView(key("回车") {
-            if (composing.isNotEmpty()) handleSpace()
-            else sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_ENTER)
-        }, LinearLayout.LayoutParams(0, dp(56), 1.1f))
-        root.addView(bottom)
+        keyArea = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(keyArea)
+        renderKeyboard()
+        clearCandidates()
         return root
     }
 
-    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
-        super.onStartInputView(info, restarting)
-        showDefaultCandidates()
+    private fun rounded(color: Int, radius: Int = 8): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radius).toFloat()
+        }
+
+    private fun tool(label: String, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = label
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(47, 54, 70))
+            background = rounded(Color.rgb(243, 245, 249))
+            setOnClickListener { action() }
+        }
+
+    private fun addKey(
+        row: LinearLayout, label: String, weight: Float = 1f,
+        special: Boolean = false, action: () -> Unit
+    ) {
+        val view = TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            textSize = if (label.length > 2) 14f else 20f
+            setTextColor(Color.rgb(31, 35, 45))
+            typeface = Typeface.DEFAULT
+            background = rounded(
+                if (special) Color.rgb(191, 199, 212) else Color.WHITE, 7
+            )
+            elevation = dp(1).toFloat()
+            setOnClickListener { action() }
+        }
+        row.addView(view, LinearLayout.LayoutParams(0, dp(55), weight).apply {
+            setMargins(dp(2), dp(3), dp(2), dp(3))
+        })
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun makeRow(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER
+    }
 
-    private fun key(label: String, action: () -> Unit) = Button(this).apply {
-        text = label
-        textSize = 14f
-        isAllCaps = false
-        setTextColor(Color.rgb(35, 39, 54))
-        setBackgroundColor(Color.WHITE)
-        typeface = Typeface.DEFAULT
-        setOnClickListener { action() }
-        minimumHeight = 0
-        minHeight = 0
-        minWidth = 0
-        setPadding(0, 0, 0, 0)
+    private fun renderKeyboard() {
+        if (!::keyArea.isInitialized) return
+        keyArea.removeAllViews()
+        if (symbolMode) {
+            listOf("1234567890", "@#$%&-+()/", "*\"':;!?").forEach { chars ->
+                val row = makeRow()
+                chars.forEach { ch ->
+                    addKey(row, ch.toString()) { typeSymbol(ch.toString()) }
+                }
+                keyArea.addView(row)
+            }
+        } else {
+            val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
+            rows.forEachIndexed { index, letters ->
+                val row = makeRow()
+                if (index == 1) {
+                    row.setPadding(dp(14), 0, dp(14), 0)
+                }
+                if (index == 2) {
+                    addKey(row, "⇧", 1.35f, true) {
+                        shifted = !shifted
+                        renderKeyboard()
+                    }
+                }
+                letters.forEach { ch ->
+                    val label = if (englishMode && shifted) ch.uppercaseChar().toString()
+                                else ch.toString()
+                    addKey(row, label) { typeCharacter(ch) }
+                }
+                if (index == 2) addKey(row, "⌫", 1.35f, true) { deleteCharacter() }
+                keyArea.addView(row)
+            }
+        }
+
+        val bottom = makeRow()
+        addKey(bottom, if (symbolMode) "ABC" else "?123", 1.2f, true) {
+            if (composing.isNotEmpty()) handleSpace()
+            symbolMode = !symbolMode
+            renderKeyboard()
+        }
+        addKey(bottom, "中/英", 1.0f, true) {
+            if (composing.isNotEmpty()) handleSpace()
+            englishMode = !englishMode
+            symbolMode = false
+            shifted = false
+            clearCandidates()
+            renderKeyboard()
+        }
+        addKey(bottom, if (englishMode) "," else "，", .65f) {
+            typeSymbol(if (englishMode) "," else "，")
+        }
+        addKey(bottom, "空格", 2.8f) { handleSpace() }
+        addKey(bottom, "回车", 1.15f, true) { handleEnter() }
+        keyArea.addView(bottom)
     }
 
     private fun typeCharacter(ch: Char) {
-        if (!ch.isLetter()) return
-        val letter = ch.lowercaseChar()
+        val letter = if (shifted && englishMode) ch.uppercaseChar() else ch
         if (englishMode) {
             currentInputConnection?.commitText(letter.toString(), 1)
+            if (shifted) { shifted = false; renderKeyboard() }
             return
         }
-        composing += letter
-        candidate.text = composing
+        composing += ch.lowercaseChar()
         currentInputConnection?.setComposingText(composing, 1)
         refreshCandidates()
     }
 
+    private fun typeSymbol(value: String) {
+        if (composing.isNotEmpty()) handleSpace()
+        currentInputConnection?.commitText(value, 1)
+    }
+
     private fun handleSpace() {
         if (composing.isNotEmpty()) {
-            val best = currentCandidates.firstOrNull()
-            if (best != null) {
-                commitText(best)
-            } else {
-                commitText(composing)
-            }
+            commitText(currentCandidates.firstOrNull() ?: composing)
         } else {
             currentInputConnection?.commitText(" ", 1)
         }
     }
 
     private fun refreshCandidates() {
-        if (composing.isBlank() || !::candidateRow.isInitialized) {
-            showDefaultCandidates()
+        if (!::candidateRow.isInitialized || composing.isBlank()) {
+            clearCandidates()
             return
         }
         val query = composing
-        candidate.text = query
-        currentCandidates = emptyList()
-        candidateRow.removeAllViews()
-        candidateScroll.visibility = View.VISIBLE
-        lexiconWorker.execute {
-            val results = runCatching { lexicon.search(query, 8) }.getOrDefault(emptyList())
-            mainHandler.post {
-                if (query != composing || !::candidateRow.isInitialized) return@post
-                candidateRow.removeAllViews()
-                currentCandidates = results.map { it.word }.distinct()
-                if (currentCandidates.isEmpty()) {
-                    candidateRow.addView(candidateChip(query) { commitText(query) })
-                } else {
-                    currentCandidates.forEach { word ->
-                        candidateRow.addView(candidateChip(word) { commitText(word) })
-                    }
-                    candidateRow.addView(candidateChip("拼音") { commitText(query) })
+        composingLabel.text = query
+        val builtin = basicWords[query].orEmpty()
+        showCandidates(builtin, query)
+        // Run the large-dictionary lookup asynchronously. The builtin candidates
+        // remain available even while first-run dictionary import is in progress.
+        worker.execute {
+            val matches = runCatching { lexicon.search(query, 24) }.getOrDefault(emptyList())
+                .filter { it.pinyin == query && it.word.length <= 4 }
+                .map { it.word }
+            main.post {
+                if (composing == query && !englishMode && ::candidateRow.isInitialized) {
+                    showCandidates((builtin + matches).distinct().take(12), query)
                 }
             }
         }
     }
 
-    private fun candidateChip(value: String, action: () -> Unit) = Button(this).apply {
-        text = value
-        textSize = 15f
-        isAllCaps = false
-        setTextColor(Color.rgb(35, 39, 54))
-        setBackgroundColor(Color.TRANSPARENT)
-        setOnClickListener { action() }
-        minimumHeight = 0
-        minHeight = 0
-        setPadding(14, 0, 14, 0)
+    private fun showCandidates(words: List<String>, raw: String) {
+        currentCandidates = words.distinct()
+        candidateRow.removeAllViews()
+        candidateScroll.visibility = View.VISIBLE
+        currentCandidates.forEach { word ->
+            val label = TextView(this).apply {
+                text = word
+                textSize = 19f
+                setTextColor(Color.rgb(33, 38, 53))
+                gravity = Gravity.CENTER
+                setPadding(dp(14), 0, dp(14), 0)
+                setOnClickListener { commitText(word) }
+            }
+            candidateRow.addView(label, LinearLayout.LayoutParams(-2, dp(44)))
+        }
+        val rawLabel = TextView(this).apply {
+            text = if (words.isEmpty()) "输入拼音：$raw" else "拼音"
+            textSize = 13f
+            setTextColor(Color.rgb(98, 105, 120))
+            gravity = Gravity.CENTER
+            setPadding(dp(12), 0, dp(12), 0)
+            setOnClickListener { commitText(raw) }
+        }
+        candidateRow.addView(rawLabel, LinearLayout.LayoutParams(-2, dp(44)))
     }
 
-    private fun showDefaultCandidates() {
+    private fun clearCandidates() {
         if (!::candidateRow.isInitialized) return
-        candidate.text = if (englishMode) "JARVIS · English" else "JARVIS · 中文"
         currentCandidates = emptyList()
         candidateRow.removeAllViews()
         candidateScroll.visibility = View.GONE
+        if (::composingLabel.isInitialized) {
+            composingLabel.text = if (englishMode) "JARVIS · English" else "JARVIS · 拼音"
+        }
     }
 
     private fun deleteCharacter() {
-        if (englishMode) {
-            currentInputConnection?.deleteSurroundingText(1, 0)
-        } else if (composing.isNotEmpty()) {
+        if (composing.isNotEmpty() && !englishMode) {
             composing = composing.dropLast(1)
-            currentInputConnection?.setComposingText(composing, 1)
             if (composing.isEmpty()) {
+                currentInputConnection?.setComposingText("", 1)
                 currentInputConnection?.finishComposingText()
-                showDefaultCandidates()
+                clearCandidates()
             } else {
+                currentInputConnection?.setComposingText(composing, 1)
                 refreshCandidates()
             }
         } else {
@@ -250,32 +409,47 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun commitText(value: String) {
-        val connection = currentInputConnection ?: return
-        connection.commitText(value, 1)
+        currentInputConnection?.commitText(value, 1)
         composing = ""
-        currentCandidates = emptyList()
-        connection.finishComposingText()
-        showDefaultCandidates()
+        currentInputConnection?.finishComposingText()
+        clearCandidates()
+    }
+
+    private fun handleEnter() {
+        if (composing.isNotEmpty()) {
+            handleSpace()
+            return
+        }
+        val action = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
+            ?: EditorInfo.IME_ACTION_NONE
+        if (action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
+            currentInputConnection?.performEditorAction(action)
+        } else {
+            sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_ENTER)
+        }
     }
 
     private fun launchVoiceInput() {
-        startActivity(
-            Intent(this, VoiceInputActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+        startActivity(Intent(this, VoiceInputActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     private fun launchVoiceInfo() {
-        startActivity(
-            Intent(this, VoiceInfoActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+        startActivity(Intent(this, VoiceInfoActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         composing = ""
-        currentCandidates = emptyList()
+        symbolMode = false
+        shifted = false
+    }
+
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        clearCandidates()
+        renderKeyboard()
     }
 
     override fun onDestroy() {
@@ -283,8 +457,10 @@ class JarvisImeService : InputMethodService() {
             unregisterReceiver(voiceReceiver)
             receiverRegistered = false
         }
-        lexiconWorker.execute { if (::lexicon.isInitialized) lexicon.close() }
-        lexiconWorker.shutdown()
+        worker.execute { if (::lexicon.isInitialized) lexicon.close() }
+        worker.shutdown()
         super.onDestroy()
     }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }

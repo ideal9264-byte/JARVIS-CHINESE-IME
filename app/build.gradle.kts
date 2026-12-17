@@ -14,8 +14,8 @@ android {
         applicationId = "com.jarvis.ime"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.5.0-test"
+        versionCode = 6
+        versionName = "1.6.0-test"
     }
 
     compileOptions {
@@ -94,3 +94,22 @@ val downloadFrequencyDictionary by tasks.registering {
     }
 }
 tasks.named("preBuild").configure { dependsOn(downloadFrequencyDictionary) }
+
+
+// Unmodified, separately packaged Rime five-stroke data and its license.
+val downloadStrokeDictionary by tasks.registering {
+    val root = "https://raw.githubusercontent.com/rime/rime-stroke/f82e1d854e8bed022a743e6bbdeb798b6193ce07/"
+    val files = mapOf("stroke.dict.yaml" to "stroke.dict.yaml", "LICENSE" to "rime-stroke-LICENSE.txt",
+        "AUTHORS" to "rime-stroke-AUTHORS.txt")
+    outputs.files(files.values.map { file("src/main/assets/$it") })
+    doLast {
+        files.forEach { (remote, local) ->
+            val dest = file("src/main/assets/$local")
+            dest.parentFile.mkdirs()
+            URL(root + remote).openStream().use { input -> dest.outputStream().use { input.copyTo(it) } }
+        }
+        check(file("src/main/assets/stroke.dict.yaml").length() > 100000)
+        file("src/main/assets/rime-stroke-SOURCE.txt").writeText(root + "stroke.dict.yaml\nhttps://github.com/rime/rime-stroke/tree/f82e1d854e8bed022a743e6bbdeb798b6193ce07\n")
+    }
+}
+tasks.named("preBuild").configure { dependsOn(downloadStrokeDictionary) }

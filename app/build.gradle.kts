@@ -14,8 +14,8 @@ android {
         applicationId = "com.jarvis.ime"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.4.0-test"
+        versionCode = 5
+        versionName = "1.5.0-test"
     }
 
     compileOptions {
@@ -75,3 +75,22 @@ tasks.named("preBuild").configure { dependsOn(downloadCharacterPinyinDictionary)
 dependencies {
     testImplementation("junit:junit:4.13.2")
 }
+
+
+val downloadFrequencyDictionary by tasks.registering {
+    val dict = file("src/main/assets/word_frequency.txt")
+    val license = file("src/main/assets/jieba-LICENSE.txt")
+    outputs.files(dict, license)
+    doLast {
+        dict.parentFile.mkdirs()
+        val root = "https://raw.githubusercontent.com/fxsjy/jieba/1e20c89b66f56c9301b0feed211733ffaa1bd72a/"
+        URL(root + "jieba/dict.txt").openStream().use { source ->
+            dict.outputStream().use { source.copyTo(it) }
+        }
+        check(dict.length() > 100_000L)
+        URL(root + "LICENSE").openStream().use { source ->
+            license.outputStream().use { source.copyTo(it) }
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn(downloadFrequencyDictionary) }

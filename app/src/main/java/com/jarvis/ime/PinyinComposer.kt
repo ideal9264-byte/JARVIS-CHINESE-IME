@@ -11,6 +11,22 @@ class PinyinIndex private constructor(
     private val mixed: Map<String, List<String>>,
     private val frequencies: Map<String, Int>
 ) {
+    private val digits: Map<String, List<String>> by lazy {
+        val table = HashMap<String, MutableList<String>>()
+        exact.forEach { (key, words) ->
+            if (key.length <= 18) {
+                val code = toDigits(key)
+                val list = table.getOrPut(code) { ArrayList() }
+                list.addAll(words.take(12))
+            }
+        }
+        table.mapValues { (_, words) ->
+            words.distinct().sortedWith(compareByDescending<String> { weight(it) }
+                .thenBy { it.length }).take(60)
+        }
+    }
+    fun findDigits(key: String): List<String> = digits[key].orEmpty()
+
     fun findExact(key: String): List<String> = exact[key].orEmpty()
     fun find(key: String): List<String> = exact[key].orEmpty() + mixed[key].orEmpty()
     fun weight(word: String): Int =
@@ -18,6 +34,13 @@ class PinyinIndex private constructor(
     val keyCount: Int get() = exact.size + mixed.size
 
     companion object {
+        fun toDigits(key: String): String = key.map { ch ->
+            when(ch) {
+                in 'a'..'c' -> '2'; in 'd'..'f' -> '3'; in 'g'..'i' -> '4'
+                in 'j'..'l' -> '5'; in 'm'..'o' -> '6'; in 'p'..'s' -> '7'
+                in 't'..'v' -> '8'; in 'w'..'z' -> '9'; else -> ch
+            }
+        }.joinToString("")
         private fun plain(s: String): String = Normalizer.normalize(
             s.lowercase(Locale.ROOT).replace("u:", "v"), Normalizer.Form.NFD
         ).replace("u\u0308", "v").filter { it in 'a'..'z' }
@@ -211,6 +234,17 @@ class PinyinComposer(
         val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
         val points = HashMap<Char, Pair<Int, Int>>()
         rows.forEachIndexed { y, row -> row.forEachIndexed { x, c -> points[c] = (x * 2 + y) to y } }
+        // Common pronunciation confusions; remain optional candidates.
+        for ((a,b) in listOf("zh" to "z", "ch" to "c", "sh" to "s",
+            "ang" to "an", "eng" to "en", "ing" to "in", "n" to "l")) {
+            for ((from,to) in listOf(a to b, b to a)) {
+                var pos = key.indexOf(from)
+                while (pos >= 0) {
+                    offer(key.replaceRange(pos, pos + from.length, to), 4)
+                    pos = key.indexOf(from, pos + 1)
+                }
+            }
+        }
         for (i in key.indices) {
             offer(key.removeRange(i, i + 1), if (i == key.lastIndex) 1 else 3)
             if (i < key.lastIndex && key[i] != key[i + 1]) {

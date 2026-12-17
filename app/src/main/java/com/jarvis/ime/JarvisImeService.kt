@@ -709,7 +709,8 @@ class JarvisImeService : InputMethodService() {
             background = keyBackground(
                 if (special) Color.rgb(190, 196, 204) else Color.WHITE
             )
-            elevation = dp(1).toFloat()
+            // Flat keys avoid per-key shadow layers during frequent redraws.
+            elevation = 0f
             if (label == "⌫") bindRepeatDelete(this, action) else bindTap(this, action)
         }
         row.addView(view, LinearLayout.LayoutParams(0, dp(keyHeight), weight).apply {
@@ -1371,17 +1372,20 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun finishPinyin() {
+        if (composing.isEmpty()) return
+        // Panel switching commits once, rather than repeatedly editing the host
+        // field and scheduling then cancelling a decoder job for each segment.
+        var remaining = composing
+        val result = StringBuilder()
         var tries = 0
-        while (composing.isNotEmpty() && tries++ < 16) {
-            val before = composing
-            val choice = immediateChoices(composing).firstOrNull()
-            if (choice == null || choice.text == composing || choice.consumed <= 0) {
-                commitText(composing)
-                break
-            }
-            commitChoice(choice)
-            if (before == composing) break
+        while (remaining.isNotEmpty() && tries++ < 16) {
+            val choice = immediateChoices(remaining).firstOrNull()
+            if (choice == null || choice.text == remaining || choice.consumed !in 1..remaining.length) break
+            result.append(convert(choice.text))
+            remaining = remaining.drop(choice.consumed)
         }
+        result.append(remaining)
+        commitText(result.toString())
     }
 
     private fun handleSpace() {
@@ -1464,7 +1468,7 @@ class JarvisImeService : InputMethodService() {
             })
         }
         lookupTimer = scheduled
-        main.postDelayed(scheduled, 12L)
+        main.post(scheduled)
     }
 
     private fun showCandidates(choices: List<PinyinComposer.Choice>, raw: String) {
@@ -1540,7 +1544,7 @@ class JarvisImeService : InputMethodService() {
         currentCandidates = emptyList()
         for (i in 0 until candidateRow.childCount) candidateRow.getChildAt(i).visibility = View.GONE
         candidatePanel.visibility = View.GONE
-        toolbar.visibility = View.VISIBLE
+        toolbar.visibility = if (panel >= 6 || panel == 5 || voiceActive) View.GONE else View.VISIBLE
         if (::composingLabel.isInitialized) {
             composingLabel.text = if (englishMode) "JARVIS · English" else "JARVIS · 中文"
         }

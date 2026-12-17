@@ -61,6 +61,29 @@ class LocalLexicon(context: Context) : SQLiteOpenHelper(context, "jarvis_lexicon
         return result
     }
 
+
+    /** Query many exact pinyin segments at once; never offer unrelated prefix phrases. */
+    fun lookupExactKeys(rawKeys: Set<String>): Map<String, List<String>> {
+        val keys = rawKeys.filter { it.length in 2..16 }.distinct().take(300)
+        if (keys.isEmpty()) return emptyMap()
+        val placeholders = List(keys.size) { "?" }.joinToString(",")
+        val found = linkedMapOf<String, MutableList<String>>()
+        readableDatabase.rawQuery(
+            "SELECT word,pinyin FROM entries WHERE pinyin IN ($placeholders) " +
+                "AND length(word) <= 6 ORDER BY " +
+                "CASE WHEN source='user' THEN 0 ELSE 1 END, frequency DESC, length(word) ASC LIMIT 1200",
+            keys.toTypedArray()
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val word = cursor.getString(0)
+                val pinyin = cursor.getString(1)
+                val words = found.getOrPut(pinyin) { mutableListOf() }
+                if (words.size < 4 && word !in words) words += word
+            }
+        }
+        return found
+    }
+
     fun importBundledDictionary() {
         val db = writableDatabase
         if (db.rawQuery("SELECT COUNT(*) FROM entries WHERE source='bundled'", null).use { it.moveToFirst() && it.getInt(0) > 0 }) return

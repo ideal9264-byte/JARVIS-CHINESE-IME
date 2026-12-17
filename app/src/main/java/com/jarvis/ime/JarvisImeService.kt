@@ -250,6 +250,7 @@ class JarvisImeService : InputMethodService() {
     private val audioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager }
     private var displayedKeyboard: String? = null
     private var candidatesSelectable = false
+    private var candidatesFinal = false
     private var learningSave: Runnable? = null
     private fun persistLearningSoon() {
         learningSave?.let { main.removeCallbacks(it) }
@@ -1443,7 +1444,7 @@ class JarvisImeService : InputMethodService() {
             pendingExtraSpace = true
             return
         }
-        if (candidateQuery == composing && candidatesSelectable) {
+        if (candidateQuery == composing && candidatesSelectable && candidatesFinal) {
             val choice = currentCandidates.firstOrNull()
             if (choice != null) commitChoice(choice)
             return
@@ -1492,7 +1493,7 @@ class JarvisImeService : InputMethodService() {
     }
     // Bounded direct lookup for space/enter when background decoding has not finished.
     private fun immediateChoices(query: String): List<PinyinComposer.Choice> {
-        if (candidateQuery == query) return currentCandidates
+        if (candidateQuery == query && candidatesFinal) return currentCandidates
         val dict = index
         fun direct(key: String): List<String> = if (key.all { it in '2'..'9' }) dict?.findDigits(key).orEmpty()
             else importedWords[key].orEmpty() + basicWords[key].orEmpty() + dict?.find(key).orEmpty()
@@ -1541,7 +1542,12 @@ class JarvisImeService : InputMethodService() {
         }
         val ticket = ++generation
         // Do not allow a selection from an earlier query.
-        if (candidateQuery != query) candidatesSelectable = false
+        if (candidateQuery != query) {
+            candidatesSelectable = false
+            candidatesFinal = false
+            // Old text is visibly inactive and cannot be accidentally selected.
+            if (candidateScroll.alpha != .45f) candidateScroll.alpha = .45f
+        }
         toolbar.visibility = View.GONE
         candidatePanel.visibility = View.VISIBLE
         lookupTimer?.let { main.removeCallbacks(it) }
@@ -1552,6 +1558,22 @@ class JarvisImeService : InputMethodService() {
             candidateFuture = decoder.submit(Runnable decode@ {
                 if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
                 val imported = importedWords
+                if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
+                // Exact dictionary entries can be displayed before the more
+                // expensive sentence/typo decoder. Keep space selection tied
+                // to the final ranking rather than this preview.
+                if (!learnEnabled && query.length in 2..18 && query.all { it in 'a'..'z' }) {
+                    val quick = (basicWords[query].orEmpty().asSequence() +
+                        imported[query].orEmpty().asSequence() +
+                        index?.findExact(query).orEmpty().asSequence())
+                        .distinct().take(8).map { PinyinComposer.Choice(it, query.length) }.toList()
+                    if (quick.isNotEmpty() && ticket == generation) main.post {
+                        if (ticket == generation && composing == query && pendingSpaceQuery == null &&
+                            !englishMode && !directInput && !(candidateQuery == query && candidatesFinal)) {
+                            showCandidates(quick, query, final = false)
+                        }
+                    }
+                }
                 if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
                 val choices = decodeLatest(query, imported)
                 if (ticket != generation) return@decode
@@ -1573,9 +1595,11 @@ class JarvisImeService : InputMethodService() {
         main.post(scheduled)
     }
 
-    private fun showCandidates(choices: List<PinyinComposer.Choice>, raw: String) {
+    private fun showCandidates(choices: List<PinyinComposer.Choice>, raw: String, final: Boolean = true) {
         candidateQuery = raw
         candidatesSelectable = true
+        candidatesFinal = final
+        candidateScroll.alpha = 1f
         currentCandidates = choices
         toolbar.visibility = View.GONE
         candidatePanel.visibility = View.VISIBLE
@@ -1646,6 +1670,8 @@ class JarvisImeService : InputMethodService() {
         decoder.queue.clear()
         candidateQuery = ""
         candidatesSelectable = false
+        candidatesFinal = false
+        candidateScroll.alpha = 1f
         currentCandidates = emptyList()
         for (i in 0 until candidateRow.childCount) candidateRow.getChildAt(i).visibility = View.GONE
         candidatePanel.visibility = View.GONE
@@ -1669,7 +1695,9 @@ class JarvisImeService : InputMethodService() {
                 refreshCandidates()
             }
         } else {
-            currentInputConnection?.deleteSurroundingText(1, 0)
+            currentInputConnection?.let { connection ->
+                if (!connection.deleteSurroundingTextInCodePoints(1, 0)) connection.deleteSurroundingText(1, 0)
+            }
         }
     }
 

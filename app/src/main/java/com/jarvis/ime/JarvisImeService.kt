@@ -610,6 +610,11 @@ class JarvisImeService : InputMethodService() {
                 keyArea.addView(bottom)
             }
             1 -> {
+                val shortcuts = makeRow()
+                listOf("《", "(", ")", "@", "…", "“", "”", "：").forEach { item ->
+                    shortcuts.addView(tool(item) { symbol(item) }, LinearLayout.LayoutParams(0, dp(29), 1f))
+                }
+                keyArea.addView(shortcuts)
                 listOf("1 2 3 4 5 6 7 8 9 0", "- / : ~ ( ) … @ “ ”")
                     .forEach { keys ->
                         val row = makeRow()
@@ -954,10 +959,11 @@ class JarvisImeService : InputMethodService() {
 
     private fun renderToolbarSettings() {
         header("定制工具栏")
-        toolbarDefaults.chunked(2).forEach { names ->
+        simpleAction("已选：" + toolbarItems.joinToString(" · ").ifBlank { "无" }) { }
+        toolbarDefaults.chunked(3).forEach { names ->
             val row = makeRow()
             names.forEach { name ->
-                addKey(row, (if (name in toolbarItems) "✓ " else "+ ") + name) {
+                menuCell(row, name, if (name in toolbarItems) "✓" else "+") {
                     toolbarItems = if (name in toolbarItems) toolbarItems.filterNot { it == name }
                         else toolbarItems + name
                     saveSettings(); populateToolbar(); renderKeyboard()
@@ -1002,14 +1008,23 @@ class JarvisImeService : InputMethodService() {
         prefs.edit().putString("phrases", a.toString()).apply()
     }
 
+    private fun addPhraseFromSelection() {
+        if (privateField()) { notice("隐私输入框不保存"); return }
+        val text = currentInputConnection?.getSelectedText(0)?.toString()?.take(500)
+            ?.takeIf { it.isNotBlank() } ?: captureClip()?.take(500)
+        if (text.isNullOrBlank()) { notice("请先选中或复制需要保存的文字"); return }
+        if (text !in phrases) { phrases.add(0, text); savePhrases() }
+        renderKeyboard()
+    }
+
     private fun renderPhrases() {
         header("常用语")
-        simpleAction("＋ 添加选中的文字") {
-            if (privateField()) { notice("隐私输入框不保存"); return@simpleAction }
-            val text = currentInputConnection?.getSelectedText(0)?.toString()?.take(500)
-            if (text.isNullOrBlank()) notice("先在输入框中选中文字")
-            else { if (text !in phrases) phrases.add(0, text); savePhrases(); renderKeyboard() }
-        }
+        val tabs = makeRow()
+        addKey(tabs, "剪贴板") { switchPanel(5) }
+        addKey(tabs, "✓ 常用语") { }
+        addKey(tabs, "＋", .65f) { addPhraseFromSelection() }
+        keyArea.addView(tabs)
+        simpleAction("添加选中的文字或当前剪贴板") { addPhraseFromSelection() }
         val scroll = ScrollView(this)
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         phrases.forEach { phrase ->
@@ -1030,6 +1045,10 @@ class JarvisImeService : InputMethodService() {
             return
         }
         pruneClips()
+        val nav = makeRow()
+        addKey(nav, "✓ 剪贴板") { }
+        addKey(nav, "常用语") { switchPanel(8) }
+        keyArea.addView(nav)
         val tabs = makeRow()
         addKey(tabs, if (clipboardTab) "历史" else "✓历史") { clipboardTab = false; renderKeyboard() }
         addKey(tabs, if (clipboardTab) "✓收藏" else "收藏") { clipboardTab = true; renderKeyboard() }
@@ -1106,7 +1125,7 @@ class JarvisImeService : InputMethodService() {
     }
 
     private val decoder = Executors.newSingleThreadExecutor()
-    private var generation = 0
+    @Volatile private var generation = 0
     private var candidateQuery = ""
     private fun getChoices(query: String, imported: Map<String, List<String>> = emptyMap()): List<PinyinComposer.Choice> {
         val dictionary = index
@@ -1138,10 +1157,13 @@ class JarvisImeService : InputMethodService() {
         val scheduled = Runnable {
             if (decoder.isShutdown) return@Runnable
             decoder.execute {
+                if (ticket != generation || Thread.currentThread().isInterrupted) return@execute
                 val imported = if (::lexicon.isInitialized && query.all { it in 'a'..'z' }) runCatching {
                     lexicon.lookupExactKeys(PinyinComposer.lookupKeys(query))
                 }.getOrDefault(emptyMap()) else emptyMap()
+                if (ticket != generation || Thread.currentThread().isInterrupted) return@execute
                 val choices = getChoices(query, imported)
+                if (ticket != generation) return@execute
                 main.post {
                     if (ticket == generation && query == composing && !englishMode && !directInput) {
                         showCandidates(choices, query)

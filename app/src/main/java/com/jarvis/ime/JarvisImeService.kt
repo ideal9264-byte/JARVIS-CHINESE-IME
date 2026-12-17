@@ -1554,7 +1554,7 @@ class JarvisImeService : InputMethodService() {
         val editor = currentInputEditorInfo ?: return
         if (privateField()) { notice("隐私输入框不支持录音"); return }
         if (voiceActive) return
-        if (!VoiceModelStore.ready(this)) {
+        if (!DialectModelStore.ready(this) && !VoiceModelStore.ready(this)) {
             notice("首次使用需下载离线语音模型")
             startActivity(Intent(this, VoiceModelActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             return

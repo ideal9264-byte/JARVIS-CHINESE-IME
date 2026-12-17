@@ -89,8 +89,9 @@ class PinyinComposer(private val lookup: (String) -> List<String>) {
                 for ((index, word) in list.take(6).withIndex()) {
                     // Prefer a known multi-character word over arbitrary
                     // concatenation; initials have a lower confidence.
-                    val score = word.length * 18 - 9 - index * 4 -
-                        (if (letters.length == 1 && letters !in listOf("a", "o", "e")) 13 else 0)
+                    val score = letters.length * 8 - 8 - index * 4 -
+                        maxOf(0, word.length * 2 - letters.length) * 12 -
+                        (if (letters.length == 1 && letters !in listOf("a", "o", "e")) 17 else 0)
                     paths += Path(word, letters.length, score)
                     for (tail in tails) paths += Path(
                         word + tail.text, letters.length + tail.consumed,

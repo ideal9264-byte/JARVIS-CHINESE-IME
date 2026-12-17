@@ -1,6 +1,11 @@
 package com.jarvis.ime
 
 import android.inputmethodservice.InputMethodService
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.graphics.Color
 import android.graphics.Typeface
 import android.view.Gravity
@@ -13,8 +18,27 @@ import android.widget.TextView
 class JarvisImeService : InputMethodService() {
     private var composing = ""
     private lateinit var candidate: TextView
+    private var receiverRegistered = false
+    private val voiceReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val spoken = intent?.getStringExtra(VoiceInputActivity.EXTRA_TEXT) ?: return
+            currentInputConnection?.commitText(spoken, 1)
+            composing = ""
+            if (::candidate.isInitialized) candidate.text = "JARVIS · 中文"
+        }
+    }
 
     override fun onCreateInputView(): View {
+        if (!receiverRegistered) {
+            val filter = IntentFilter(VoiceInputActivity.ACTION_VOICE_TEXT)
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(voiceReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(voiceReceiver, filter)
+            }
+            receiverRegistered = true
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(4, 6, 4, 8)
@@ -109,6 +133,14 @@ class JarvisImeService : InputMethodService() {
         val intent = android.content.Intent(this, VoiceInputActivity::class.java)
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         startActivity(intent)
+    }
+
+    override fun onDestroy() {
+        if (receiverRegistered) {
+            unregisterReceiver(voiceReceiver)
+            receiverRegistered = false
+        }
+        super.onDestroy()
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {

@@ -142,7 +142,29 @@ class JarvisImeService : InputMethodService() {
         "zaoshang" to listOf("早上"),
         "wanshang" to listOf("晚上"),
         "wanan" to listOf("晚安"),
-        "zaoan" to listOf("早安")
+        "zaoan" to listOf("早安"),
+        "shijie" to listOf("世界"),
+        "jie" to listOf("界", "接", "节"),
+        "shei" to listOf("谁"),
+        "nishi" to listOf("你是"),
+        "woshi" to listOf("我是"),
+        "nishishei" to listOf("你是谁"),
+        "wode" to listOf("我的"),
+        "nide" to listOf("你的"),
+        "tade" to listOf("他的", "她的"),
+        "tamen" to listOf("他们", "她们"),
+        "zenme" to listOf("怎么"),
+        "zenmeyang" to listOf("怎么样"),
+        "shijian" to listOf("时间"),
+        "xianzai" to listOf("现在"),
+        "diannao" to listOf("电脑"),
+        "zheli" to listOf("这里"),
+        "nali" to listOf("哪里"),
+        "yinwei" to listOf("因为"),
+        "suoyi" to listOf("所以"),
+        "keshi" to listOf("可是"),
+        "danshi" to listOf("但是"),
+        "zhende" to listOf("真的")
     )
 
     private val voiceReceiver = object : BroadcastReceiver() {
@@ -173,26 +195,35 @@ class JarvisImeService : InputMethodService() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(3), dp(4), dp(3), dp(7))
-            setBackgroundColor(Color.rgb(220, 224, 233))
+            setPadding(dp(4), dp(4), dp(4), dp(44))
+            setBackgroundColor(Color.rgb(223, 227, 235))
         }
         val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         composingLabel = TextView(this).apply {
-            text = "JARVIS · 拼音"
+            text = "JARVIS · 中文"
             textSize = 15f
             setTextColor(Color.rgb(64, 71, 85))
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), 0, 0, 0)
+            setPadding(dp(8), 0, 0, 0)
             typeface = Typeface.DEFAULT_BOLD
         }
+        toolbar.addView(tool("☰") {
+            startActivity(Intent(this, LexiconActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }, LinearLayout.LayoutParams(dp(40), dp(36)))
         toolbar.addView(composingLabel, LinearLayout.LayoutParams(0, dp(40), 1f))
+        toolbar.addView(tool("符号") {
+            if (composing.isNotEmpty()) finishPinyin()
+            symbolMode = !symbolMode
+            renderKeyboard()
+        }, LinearLayout.LayoutParams(dp(51), dp(36)))
         toolbar.addView(tool("语音") { launchVoiceInput() },
-            LinearLayout.LayoutParams(dp(60), dp(36)))
+            LinearLayout.LayoutParams(dp(51), dp(36)))
         toolbar.addView(tool("AI") { launchVoiceInfo() },
-            LinearLayout.LayoutParams(dp(48), dp(36)))
+            LinearLayout.LayoutParams(dp(40), dp(36)))
         root.addView(toolbar)
 
         candidateScroll = HorizontalScrollView(this).apply {
@@ -237,16 +268,16 @@ class JarvisImeService : InputMethodService() {
         val view = TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
-            textSize = if (label.length > 2) 14f else 20f
+            textSize = if (label.length > 2) 14f else 19f
             setTextColor(Color.rgb(31, 35, 45))
             typeface = Typeface.DEFAULT
             background = rounded(
-                if (special) Color.rgb(191, 199, 212) else Color.WHITE, 7
+                if (special) Color.rgb(194, 202, 214) else Color.WHITE, 9
             )
             elevation = dp(1).toFloat()
             setOnClickListener { action() }
         }
-        row.addView(view, LinearLayout.LayoutParams(0, dp(55), weight).apply {
+        row.addView(view, LinearLayout.LayoutParams(0, dp(51), weight).apply {
             setMargins(dp(2), dp(3), dp(2), dp(3))
         })
     }
@@ -272,7 +303,7 @@ class JarvisImeService : InputMethodService() {
             rows.forEachIndexed { index, letters ->
                 val row = makeRow()
                 if (index == 1) {
-                    row.setPadding(dp(14), 0, dp(14), 0)
+                    row.setPadding(dp(13), 0, dp(13), 0)
                 }
                 if (index == 2) {
                     addKey(row, "⇧", 1.35f, true) {
@@ -291,24 +322,24 @@ class JarvisImeService : InputMethodService() {
         }
 
         val bottom = makeRow()
-        addKey(bottom, if (symbolMode) "ABC" else "?123", 1.2f, true) {
-            if (composing.isNotEmpty()) handleSpace()
+        addKey(bottom, if (symbolMode) "ABC" else "123", 1.12f, true) {
+            if (composing.isNotEmpty()) finishPinyin()
             symbolMode = !symbolMode
             renderKeyboard()
         }
-        addKey(bottom, "中/英", 1.0f, true) {
-            if (composing.isNotEmpty()) handleSpace()
+        addKey(bottom, if (englishMode) "," else "，", .66f) {
+            typeSymbol(if (englishMode) "," else "，")
+        }
+        addKey(bottom, "空格", 3.2f) { handleSpace() }
+        addKey(bottom, "中/英", 1.05f, true) {
+            if (composing.isNotEmpty()) finishPinyin()
             englishMode = !englishMode
             symbolMode = false
             shifted = false
             clearCandidates()
             renderKeyboard()
         }
-        addKey(bottom, if (englishMode) "," else "，", .65f) {
-            typeSymbol(if (englishMode) "," else "，")
-        }
-        addKey(bottom, "空格", 3.5f) { handleSpace() }
-        addKey(bottom, "↵", .8f, true) { handleEnter() }
+        addKey(bottom, "↵", 1.04f, true) { handleEnter() }
         keyArea.addView(bottom)
     }
 
@@ -325,8 +356,22 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun typeSymbol(value: String) {
-        if (composing.isNotEmpty()) handleSpace()
+        if (composing.isNotEmpty()) finishPinyin()
         currentInputConnection?.commitText(value, 1)
+    }
+
+    private fun finishPinyin() {
+        var tries = 0
+        while (composing.isNotEmpty() && tries++ < 16) {
+            val before = composing
+            val choice = currentCandidates.firstOrNull()
+            if (choice == null || choice.text == composing || choice.consumed <= 0) {
+                commitText(composing)
+                break
+            }
+            commitChoice(choice)
+            if (before == composing) break
+        }
     }
 
     private fun handleSpace() {
@@ -412,7 +457,7 @@ class JarvisImeService : InputMethodService() {
         candidateRow.removeAllViews()
         candidateScroll.visibility = View.GONE
         if (::composingLabel.isInitialized) {
-            composingLabel.text = if (englishMode) "JARVIS · English" else "JARVIS · 拼音"
+            composingLabel.text = if (englishMode) "JARVIS · English" else "JARVIS · 中文"
         }
     }
 

@@ -53,6 +53,27 @@ class PinyinComposerTest {
         assertEquals("你在干什么", composer.choices("nzgsm").first().text)
     }
 
+    @Test fun polyphonicCorpusWordsAndAbbreviationsRemainAvailable() {
+        val index = PinyinIndex.load(
+            StringReader("银行: yín háng\n行为: xíng wéi\n行走: xíng zǒu\n银: yín\n"),
+            StringReader("U+884C: xíng,háng # 行\nU+94F6: yín # 银\n"),
+            StringReader("行银 900 n\n银行 1000 n\n")
+        )
+        assertTrue("行银" in index.find("xy"))
+        assertTrue("行银" in index.find("hangyin"))
+        assertTrue("银行" in index.find("yh"))
+    }
+
+    @Test fun abbreviationCollisionDoesNotHidePhrase() {
+        val composer = PinyinComposer(
+            lookup = { if (it == "sh") listOf("是", "生活", "时候") else emptyList() },
+            exactLookup = { if (it == "sh") listOf("是") else emptyList() }
+        )
+        val candidates = composer.choices("sh").map { it.text }
+        assertTrue("生活" in candidates)
+        assertTrue("时候" in candidates)
+    }
+
     @Test fun packagedDataContainsRealWordsAndCharacters() {
         fun asset(name: String): File = listOf(
             File("src/main/assets", name), File("app/src/main/assets", name)

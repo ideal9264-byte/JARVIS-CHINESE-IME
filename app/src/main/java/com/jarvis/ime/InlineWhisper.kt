@@ -36,6 +36,10 @@ class InlineWhisper(private val context: Context) {
             done(null, "请先授权麦克风")
             return
         }
+        if (!VoiceModelStore.ready(context)) {
+            done(null, "请先在 JARVIS 主界面下载离线语音模型")
+            return
+        }
         val session = Session()
         active = session
         fun update(message: String) {
@@ -52,19 +56,19 @@ class InlineWhisper(private val context: Context) {
                         featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
                         modelConfig = OfflineModelConfig(
                             whisper = OfflineWhisperModelConfig(
-                                encoder = "whisper-small/small-encoder.int8.onnx",
-                                decoder = "whisper-small/small-decoder.int8.onnx",
+                                encoder = VoiceModelStore.file(context, "small-encoder.int8.onnx").absolutePath,
+                                decoder = VoiceModelStore.file(context, "small-decoder.int8.onnx").absolutePath,
                                 language = "zh",
                                 task = "transcribe"
                             ),
-                            tokens = "whisper-small/small-tokens.txt",
+                            tokens = VoiceModelStore.file(context, "small-tokens.txt").absolutePath,
                             numThreads = 4,
                             debug = false,
                             provider = "cpu",
                             modelType = "whisper"
                         )
                     )
-                    engine = OfflineRecognizer(context.assets, config)
+                    engine = OfflineRecognizer(null, config)
                 }
                 if (!session.cancel && !session.finish) {
                     val rate = 16000

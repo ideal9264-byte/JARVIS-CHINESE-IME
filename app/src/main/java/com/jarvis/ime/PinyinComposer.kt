@@ -169,12 +169,19 @@ class PinyinIndex private constructor(
                     }
                 }
             }
-            fun freeze(table: Map<String, List<Ranked>>, cap: Int): Map<String, List<String>> =
-                table.mapValues { (_, ranked) ->
-                    ranked.sortedWith(compareByDescending<Ranked> { it.score }
-                        .thenBy { it.word.length }.thenBy { it.word })
-                        .map { it.word }.distinct().take(cap)
+            val rankOrder = compareByDescending<Ranked> { it.score }
+                .thenBy { it.word.length }.thenBy { it.word }
+            fun freeze(table: MutableMap<String, MutableList<Ranked>>, cap: Int): Map<String, List<String>> {
+                val result = HashMap<String, List<String>>(table.size)
+                val iterator = table.entries.iterator()
+                while (iterator.hasNext()) {
+                    val (key, ranked) = iterator.next()
+                    ranked.sortWith(rankOrder)
+                    result[key] = ranked.asSequence().map { it.word }.distinct().take(cap).toList()
+                    iterator.remove()
                 }
+                return result
+            }
             return PinyinIndex(freeze(exact, 180), freeze(mixed, 96), frequencies)
         }
     }

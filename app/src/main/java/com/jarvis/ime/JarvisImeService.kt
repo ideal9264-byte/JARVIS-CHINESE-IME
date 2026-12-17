@@ -78,6 +78,30 @@ class JarvisImeService : InputMethodService() {
     private val phrases = arrayListOf("你好", "谢谢", "好的", "稍等一下", "收到", "我马上回复你", "不好意思", "辛苦了")
     private var clipboardTab = false
     private var visibleClipboard: String? = null
+    private val systemClipboard by lazy { getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
+    private var watchingClipboard = false
+    private val clipboardChanged = ClipboardManager.OnPrimaryClipChangedListener {
+        main.post {
+            if (watchingClipboard && isInputViewShown && !privateField() && clipboardHistory) {
+                visibleClipboard = captureClip()
+                if (panel == 5) renderKeyboard()
+            }
+        }
+    }
+    private fun startClipboardWatch() {
+        if (!watchingClipboard) {
+            systemClipboard.addPrimaryClipChangedListener(clipboardChanged)
+            watchingClipboard = true
+        }
+        if (clipboardHistory && !privateField()) visibleClipboard = captureClip()
+    }
+    private fun stopClipboardWatch() {
+        if (watchingClipboard) {
+            systemClipboard.removePrimaryClipChangedListener(clipboardChanged)
+            watchingClipboard = false
+        }
+        visibleClipboard = null
+    }
     private val traditionalConverter by lazy {
         if (Build.VERSION.SDK_INT < 29) null else runCatching {
             val type = Class.forName("android.icu.text.Transliterator")
@@ -163,17 +187,21 @@ class JarvisImeService : InputMethodService() {
 
     private fun captureClip(): String? {
         if (privateField()) return null
-        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clip = cm.primaryClip ?: return null
+        val clip = runCatching { systemClipboard.primaryClip }.getOrNull() ?: return null
         if (clip.itemCount == 0) return null
         if (Build.VERSION.SDK_INT >= 24 && (clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true ||
                     clip.description.extras?.getBoolean("com.android.launcher3.IS_SENSITIVE") == true)) return null
         val text = clip.getItemAt(0).text?.toString()?.take(8000) ?: return null
         if (clipboardHistory && text.isNotBlank()) {
             pruneClips()
+            val stamp = if (Build.VERSION.SDK_INT >= 26) clip.description.timestamp else System.currentTimeMillis()
+            val now = System.currentTimeMillis()
+            val copiedAt = stamp.takeIf { it in 1..now } ?: now
             val old = clips.firstOrNull { it.text == text }
+            if (old != null && old.time == copiedAt) return text
+            if (old?.pinned != true && now - copiedAt >= 86400000L) return text
             clips.removeAll { it.text == text }
-            clips.add(0, ClipItem(text, System.currentTimeMillis(), old?.pinned == true))
+            clips.add(0, ClipItem(text, copiedAt, old?.pinned == true))
             val excess = clips.filterNot { it.pinned }.drop(60)
             clips.removeAll(excess.toSet())
             saveClips()
@@ -1255,7 +1283,13 @@ class JarvisImeService : InputMethodService() {
         }
         clips.filter { !clipboardTab || it.pinned }.toList().forEach { item ->
             val row = makeRow()
-            val v = tool(item.text.take(100)) { typeSymbol(item.text); switchPanel(0) }
+            val v = tool(item.text.take(180)) { typeSymbol(item.text); switchPanel(0) }.apply {
+                setSingleLine(false)
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), 0, dp(6), 0)
+            }
             row.addView(v, LinearLayout.LayoutParams(0, dp(40), 1f))
             row.addView(tool(if (item.pinned) "★" else "☆") {
                 val i = clips.indexOf(item)
@@ -1540,16 +1574,19 @@ class JarvisImeService : InputMethodService() {
         super.onStartInputView(info, restarting)
         clearCandidates()
         renderKeyboard()
+        startClipboardWatch()
         // Voice results are scoped to the visible editor; no delayed insertion.
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        stopClipboardWatch()
         cancelInlineVoice()
         stopDeleteRepeat()
         super.onFinishInputView(finishingInput)
     }
 
     override fun onDestroy() {
+        stopClipboardWatch()
         stopDeleteRepeat()
         cancelInlineVoice()
         inlineVoice.close()

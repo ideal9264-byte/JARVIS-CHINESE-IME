@@ -1,67 +1,127 @@
 package com.jarvis.ime
 
-/**
- * Turns a run of pinyin letters into Chinese words. A suggestion consumes only
- * the recognized prefix; remaining pinyin stays editable after selection.
- * No cloud access or user-text upload.
- */
-class PinyinComposer(private val dictionary: Map<String, List<String>>) {
-    data class Choice(val text: String, val consumed: Int)
-    private data class Path(val text: String, val consumed: Int, val score: Int)
+import java.io.Reader
+import java.text.Normalizer
+import java.util.Locale
 
-    fun choices(raw: String, count: Int = 8): List<Choice> {
-        val key = raw.lowercase().take(80)
-        if (key.isBlank()) return emptyList()
-        val cache = arrayOfNulls<List<Path>>(key.length + 1)
+/** In-memory offline index. All keys are actual full or abbreviated syllables. */
+class PinyinIndex private constructor(
+    private val entries: Map<String, List<String>>
+) {
+    fun find(key: String): List<String> = entries[key].orEmpty()
+    val keyCount: Int get() = entries.size
 
-        fun resolve(start: Int): List<Path> {
-            cache[start]?.let { return it }
-            if (start == key.length) return emptyList()
-            val options = ArrayList<Path>()
-            for (end in (start + 1)..minOf(key.length, start + 16)) {
-                val letters = key.substring(start, end)
-                for ((index, word) in dictionary[letters].orEmpty().take(4).withIndex()) {
-                    if (word.isBlank()) continue
-                    val baseScore = (end - start) * 3 +
-                        (if (word.length >= 2) 35 else 12) - index * 5
-                    options += Path(word, end - start, baseScore)
-                    if (end < key.length) {
-                        for (tail in resolve(end).take(8)) {
-                            options += Path(
-                                word + tail.text,
-                                end - start + tail.consumed,
-                                baseScore + tail.score - 6
-                            )
+    companion object {
+        private fun plain(s: String): String = Normalizer.normalize(
+            s.lowercase(Locale.ROOT).replace("u:", "v"), Normalizer.Form.NFD
+        ).replace("u\u0308", "v").filter { it in 'a'..'z' }
+
+        fun load(reader: Reader): PinyinIndex {
+            data class Ranked(val word: String, val score: Int)
+            val table = HashMap<String, MutableList<Ranked>>()
+            val counts = HashMap<Pair<String, String>, Int>()
+            fun add(key: String, word: String, score: Int) {
+                if (key.isEmpty() || key.length > 32) return
+                table.getOrPut(key) { ArrayList() }.add(Ranked(word, score))
+            }
+            reader.buffered().useLines { lines ->
+                lines.forEach { line ->
+                    val raw = line.substringBefore('#').trim()
+                    val word = raw.substringBefore(':').trim()
+                    val syllables = raw.substringAfter(':', "").trim()
+                        .split(Regex("\\s+")).map(::plain).filter { it.isNotEmpty() }
+                    if (word.length !in 1..12 || syllables.size != word.length ||
+                        !word.all { it in '\u3400'..'\u9fff' }) return@forEach
+                    add(syllables.joinToString(""), word, 400 - word.length * 8)
+                    syllables.forEachIndexed { i, syllable ->
+                        val pair = syllable to word[i].toString()
+                        counts[pair] = (counts[pair] ?: 0) + 1
+                    }
+                    // Only make abbreviations from actual syllable boundaries,
+                    // not from arbitrary prefixes of unrelated long phrases.
+                    if (word.length in 2..4) {
+                        for (mask in 1 until (1 shl syllables.size)) {
+                            val key = syllables.mapIndexed { i, p ->
+                                if (mask and (1 shl i) != 0) p.take(1) else p
+                            }.joinToString("")
+                            add(key, word, 90 - word.length * 8 -
+                                Integer.bitCount(mask) * 9)
                         }
                     }
                 }
             }
-            val result = options
-                .distinctBy { it.text to it.consumed }
-                .sortedWith(compareByDescending<Path> { it.consumed }
-                    .thenByDescending { it.score }
-                    .thenBy { it.text.length })
-                .take(14)
-            cache[start] = result
-            return result
+            counts.forEach { (pair, frequency) ->
+                val (syllable, word) = pair
+                add(syllable, word, 350 + minOf(frequency, 500))
+                add(syllable.take(1), word, 30 + minOf(frequency, 60))
+            }
+            return PinyinIndex(table.mapValues { (_, ranked) ->
+                ranked.sortedWith(compareByDescending<Ranked> { it.score }
+                    .thenBy { it.word.length }.thenBy { it.word })
+                    .map { it.word }.distinct().take(40)
+            })
+        }
+    }
+}
+
+/** Keeps unrecognized suffixes editable, never silently drops letters. */
+class PinyinComposer(private val lookup: (String) -> List<String>) {
+    constructor(dictionary: Map<String, List<String>>) : this({ dictionary[it].orEmpty() })
+    data class Choice(val text: String, val consumed: Int)
+    private data class Path(val text: String, val consumed: Int, val score: Int)
+
+    fun choices(raw: String, count: Int = 24): List<Choice> {
+        val key = raw.lowercase(Locale.ROOT).take(80)
+        if (key.isBlank()) return emptyList()
+        val cache = arrayOfNulls<List<Path>>(key.length + 1)
+        val lookupCache = HashMap<String, List<String>>()
+        fun words(k: String) = lookupCache.getOrPut(k) { lookup(k).distinct() }
+
+        fun resolve(start: Int): List<Path> {
+            cache[start]?.let { return it }
+            if (start == key.length) return emptyList()
+            val paths = ArrayList<Path>()
+            for (end in (start + 1)..minOf(key.length, start + 24)) {
+                val letters = key.substring(start, end)
+                val list = words(letters)
+                if (list.isEmpty()) continue
+                val tails = if (end < key.length) resolve(end).take(6) else emptyList()
+                for ((index, word) in list.take(6).withIndex()) {
+                    // Prefer a known multi-character word over arbitrary
+                    // concatenation; initials have a lower confidence.
+                    val score = word.length * 18 - 9 - index * 4 -
+                        (if (letters.length == 1 && letters !in listOf("a", "o", "e")) 13 else 0)
+                    paths += Path(word, letters.length, score)
+                    for (tail in tails) paths += Path(
+                        word + tail.text, letters.length + tail.consumed,
+                        score + tail.score - 2
+                    )
+                }
+            }
+            return paths.distinctBy { it.text to it.consumed }
+                .sortedWith(compareByDescending<Path> { it.consumed }.thenByDescending { it.score })
+                .take(12).also { cache[start] = it }
         }
 
-        val converted = resolve(0).map { Choice(it.text, it.consumed) }
-        return (converted + Choice(key, key.length))
-            .distinctBy { it.text to it.consumed }
-            .take(count)
+        val full = words(key).map { Choice(it, key.length) }
+        val combined = resolve(0).map { Choice(it.text, it.consumed) }
+        val prefix = ArrayList<Choice>()
+        for (end in minOf(key.length - 1, 24) downTo 1) {
+            words(key.substring(0, end)).take(5).forEach { prefix += Choice(it, end) }
+        }
+        val first = (full.take(2) + combined.take(4) + full.drop(2).take(8) +
+            prefix.take(8) + full + combined + prefix).distinctBy { it.text to it.consumed }
+        return first.take((count - 1).coerceAtLeast(1)) + Choice(key, key.length)
     }
 
     companion object {
         fun lookupKeys(raw: String): Set<String> {
-            val key = raw.lowercase().take(80)
-            val result = LinkedHashSet<String>()
-            for (start in key.indices) {
-                for (end in (start + 1)..minOf(key.length, start + 16)) {
-                    result += key.substring(start, end)
+            val key = raw.lowercase(Locale.ROOT).take(80)
+            return buildSet {
+                for (start in key.indices) for (end in (start + 1)..minOf(key.length, start + 24)) {
+                    add(key.substring(start, end))
                 }
             }
-            return result
         }
     }
 }

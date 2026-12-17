@@ -29,7 +29,11 @@ class PinyinIndex private constructor(
     fun findDigits(key: String): List<String> = digits[key].orEmpty()
 
     fun findExact(key: String): List<String> = exact[key].orEmpty()
-    fun find(key: String): List<String> = exact[key].orEmpty() + mixed[key].orEmpty()
+    fun find(key: String): List<String> {
+        val a = exact[key].orEmpty()
+        val b = mixed[key].orEmpty()
+        return if (a.isEmpty()) b else if (b.isEmpty()) a else a + b
+    }
     fun findAbbreviation(key: String): List<String> = mixed[key].orEmpty()
     fun weight(word: String): Int =
         (ln(1.0 + (frequencies[word] ?: 0)) * 3.0).toInt().coerceAtMost(44)
@@ -198,6 +202,7 @@ class PinyinComposer(
         val weightCache = HashMap<String, Int>()
         fun weight(word: String) = weightCache.getOrPut(word) { frequency(word) }
         val cache = arrayOfNulls<List<Path>>(key.length + 1)
+        val pathOrder = compareByDescending<Path> { it.consumed }.thenByDescending { it.score }
         fun resolve(start: Int): List<Path> {
             cache[start]?.let { return it }
             if (start == key.length || Thread.currentThread().isInterrupted) return emptyList()
@@ -206,11 +211,12 @@ class PinyinComposer(
                 if (Thread.currentThread().isInterrupted) return emptyList()
                 val letters = key.substring(start, end)
                 val full = exact(letters)
-                val options = (full.take(5) + all(letters).asSequence().filter { it !in full }.take(4).toList()).distinct()
+                val fullSet = full.toHashSet()
+                val options = full.take(5) + all(letters).asSequence().filter { it !in fullSet }.take(4).toList()
                 if (options.isEmpty()) continue
                 val tails = if (end < key.length) resolve(end).take(4) else emptyList()
                 for ((rank, word) in options.withIndex()) {
-                    val abbreviated = if (word !in full ||
+                    val abbreviated = if (word !in fullSet ||
                         (letters.length == 1 && letters[0] !in "aoe")) 1 else 0
                     val score = letters.length * 5 - 15 - rank * 5 +
                         weight(word) / 3 - abbreviated * 22 +
@@ -224,13 +230,13 @@ class PinyinComposer(
                     }
                 }
             }
-            val result = paths.sortedWith(compareByDescending<Path> { it.consumed }
-                .thenByDescending { it.score }).distinctBy { it.text to it.consumed }.take(12)
+            val result = paths.sortedWith(pathOrder).asSequence().distinctBy { it.text to it.consumed }.take(12).toList()
             cache[start] = result
             return result
         }
 
         val full = exact(key).map { Choice(it, key.length) }
+        val fullChoices = full.toHashSet()
         val direct = all(key).map { Choice(it, key.length) }
         val paths = resolve(0)
         if (Thread.currentThread().isInterrupted) return emptyList()
@@ -251,13 +257,13 @@ class PinyinComposer(
         } else emptyList()
 
         val result = if (full.isNotEmpty()) {
-            full.take(5) + direct.filter { it !in full }.take(8) + complete.take(4) +
+            full.take(5) + direct.asSequence().filter { it !in fullChoices }.take(8).toList() + complete.take(4) +
                 full.drop(5) + direct + combined + prefix.take(8)
         } else {
             // Real dictionary abbreviations outrank generated guesses.
             val exactSentence = paths.filter { it.consumed == key.length && it.abbreviated == 0 }
                 .map { Choice(it.text, it.consumed) }
-            exactSentence.take(3) + direct.take(5) + corrections.take(4) + complete.take(4) +
+            exactSentence.take(3) + corrections.take(3) + direct.take(5) + complete.take(4) +
                 combined.filter { it.consumed == key.length }.take(8) +
                 direct.drop(5).take(20) + prefix.take(10) + direct + corrections + combined
         }
@@ -301,6 +307,7 @@ class PinyinComposer(
         }
         // Missing final or medial letter; use an actual full dictionary key only.
         for (i in 0..key.length) for (letter in 'a'..'z') {
+            if (Thread.currentThread().isInterrupted) return emptyList()
             offer(key.substring(0, i) + letter + key.substring(i), 6)
         }
         return variants.entries.asSequence().takeWhile { !Thread.currentThread().isInterrupted }.flatMap { (variant, cost) ->

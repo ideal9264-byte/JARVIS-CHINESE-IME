@@ -64,13 +64,13 @@ class LocalLexicon(context: Context) : SQLiteOpenHelper(context, "jarvis_lexicon
 
     /** Query many exact pinyin segments at once; never offer unrelated prefix phrases. */
     fun lookupExactKeys(rawKeys: Set<String>): Map<String, List<String>> {
-        val keys = rawKeys.filter { it.length in 1..16 }.distinct().take(300)
+        val keys = rawKeys.filter { it.length in 1..24 }.distinct().take(300)
         if (keys.isEmpty()) return emptyMap()
         val placeholders = List(keys.size) { "?" }.joinToString(",")
         val found = linkedMapOf<String, MutableList<String>>()
         readableDatabase.rawQuery(
             "SELECT word,pinyin FROM entries WHERE pinyin IN ($placeholders) " +
-                "AND length(word) <= 6 ORDER BY " +
+                "AND source = 'user' AND length(word) <= 12 ORDER BY " +
                 "CASE WHEN source='user' THEN 0 ELSE 1 END, frequency DESC, length(word) ASC LIMIT 1200",
             keys.toTypedArray()
         ).use { cursor ->
@@ -78,7 +78,7 @@ class LocalLexicon(context: Context) : SQLiteOpenHelper(context, "jarvis_lexicon
                 val word = cursor.getString(0)
                 val pinyin = cursor.getString(1)
                 val words = found.getOrPut(pinyin) { mutableListOf() }
-                if (words.size < 4 && word !in words) words += word
+                if (words.size < 16 && word !in words) words += word
             }
         }
         return found

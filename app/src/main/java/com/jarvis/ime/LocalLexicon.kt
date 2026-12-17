@@ -53,8 +53,8 @@ class LocalLexicon(context: Context) : SQLiteOpenHelper(context, "jarvis_lexicon
         if (key.isBlank()) return emptyList()
         val result = mutableListOf<LexiconCandidate>()
         readableDatabase.rawQuery(
-            "SELECT word,pinyin,frequency FROM entries WHERE pinyin LIKE ? ORDER BY frequency DESC, length(word) DESC LIMIT ?",
-            arrayOf("$key%", limit.toString())
+            "SELECT word,pinyin,frequency FROM entries WHERE pinyin = ? OR pinyin LIKE ? ORDER BY CASE WHEN pinyin = ? THEN 0 ELSE 1 END, CASE WHEN length(word) = 1 THEN 0 ELSE 1 END, frequency DESC, length(word) ASC LIMIT ?",
+            arrayOf(key, "$key%", key, limit.toString())
         ).use { cursor ->
             while (cursor.moveToNext()) result += LexiconCandidate(cursor.getString(0), cursor.getString(1), cursor.getInt(2))
         }

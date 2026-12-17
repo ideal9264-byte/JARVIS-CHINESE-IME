@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.HorizontalScrollView
@@ -56,8 +57,10 @@ class JarvisImeService : InputMethodService() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(4, 6, 4, 8)
+            setPadding(dp(4), dp(6), dp(4), dp(8))
             setBackgroundColor(Color.rgb(238, 240, 246))
+            minimumHeight = dp(280)
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
         val top = LinearLayout(this).apply {
@@ -71,9 +74,9 @@ class JarvisImeService : InputMethodService() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(10, 4, 10, 4)
         }
-        top.addView(candidate, LinearLayout.LayoutParams(0, 42, 1f))
-        top.addView(key("语音") { launchVoiceInput() }, LinearLayout.LayoutParams(0, 42, 1f))
-        top.addView(key("AI") { launchVoiceInfo() }, LinearLayout.LayoutParams(0, 42, 1f))
+        top.addView(candidate, LinearLayout.LayoutParams(0, dp(42), 1f))
+        top.addView(key("语音") { launchVoiceInput() }, LinearLayout.LayoutParams(0, dp(42), 1f))
+        top.addView(key("AI") { launchVoiceInfo() }, LinearLayout.LayoutParams(0, dp(42), 1f))
         root.addView(top)
 
         val candidateScroll = HorizontalScrollView(this).apply {
@@ -84,7 +87,7 @@ class JarvisImeService : InputMethodService() {
             gravity = Gravity.CENTER_VERTICAL
         }
         candidateScroll.addView(candidateRow)
-        root.addView(candidateScroll, LinearLayout.LayoutParams(-1, 42))
+        root.addView(candidateScroll, LinearLayout.LayoutParams(-1, dp(42)))
         showDefaultCandidates()
 
         val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
@@ -95,17 +98,17 @@ class JarvisImeService : InputMethodService() {
             }
             if (index == 2) {
                 row.addView(key("?123") { commitText("123") },
-                    LinearLayout.LayoutParams(0, 48, 1.2f))
+                    LinearLayout.LayoutParams(0, dp(48), 1.2f))
             }
             letters.forEach { ch ->
                 row.addView(key(ch.toString()) { typeCharacter(ch) },
-                    LinearLayout.LayoutParams(0, 48, 1f).apply {
-                        setMargins(2, 3, 2, 3)
+                    LinearLayout.LayoutParams(0, dp(48), 1f).apply {
+                        setMargins(dp(2), dp(3), dp(2), dp(3))
                     })
             }
             if (index == 2) {
                 row.addView(key("⌫") { deleteCharacter() },
-                    LinearLayout.LayoutParams(0, 48, 1.2f))
+                    LinearLayout.LayoutParams(0, dp(48), 1.2f))
             }
             root.addView(row)
         }
@@ -118,11 +121,11 @@ class JarvisImeService : InputMethodService() {
             composing = ""
             currentInputConnection?.finishComposingText()
             showDefaultCandidates()
-        }, LinearLayout.LayoutParams(0, 48, 1.1f))
+        }, LinearLayout.LayoutParams(0, dp(48), 1.1f))
         bottom.addView(key("，") { commitText("，") },
-            LinearLayout.LayoutParams(0, 48, 0.8f))
+            LinearLayout.LayoutParams(0, dp(48), 0.8f))
         bottom.addView(key("空格") { commitText(" ") },
-            LinearLayout.LayoutParams(0, 48, 2.2f))
+            LinearLayout.LayoutParams(0, dp(48), 2.2f))
         bottom.addView(key("回车") {
             currentInputConnection?.sendKeyEvent(
                 android.view.KeyEvent(
@@ -130,10 +133,12 @@ class JarvisImeService : InputMethodService() {
                     android.view.KeyEvent.KEYCODE_ENTER
                 )
             )
-        }, LinearLayout.LayoutParams(0, 48, 1.1f))
+        }, LinearLayout.LayoutParams(0, dp(48), 1.1f))
         root.addView(bottom)
         return root
     }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun key(label: String, action: () -> Unit) = Button(this).apply {
         text = label

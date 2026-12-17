@@ -59,8 +59,10 @@ class JarvisImeService : InputMethodService() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(4), dp(6), dp(4), dp(8))
             setBackgroundColor(Color.rgb(238, 240, 246))
-            minimumHeight = dp(280)
-            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            // InputMethodService can measure MATCH_PARENT against a very short initial window.
+            // Give the keyboard a predictable full height so it cannot collapse to a thin strip.
+            minimumHeight = dp(320)
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320))
         }
 
         val top = LinearLayout(this).apply {
@@ -137,6 +139,14 @@ class JarvisImeService : InputMethodService() {
         }, LinearLayout.LayoutParams(0, dp(48), 1.1f))
         root.addView(bottom)
         return root
+    }
+
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        super.onStartInputView(info, restarting)
+        window?.window?.setLayout(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(320)
+        )
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

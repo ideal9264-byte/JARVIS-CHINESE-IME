@@ -494,12 +494,29 @@ class JarvisImeService : InputMethodService() {
             lexicon = LocalLexicon(this)
             worker.execute {
                 try {
-                    val loaded = assets.open("phrase_pinyin.txt").reader(Charsets.UTF_8).use { phrases ->
-                        assets.open("character_pinyin.txt").reader(Charsets.UTF_8).use { characters ->
-                            assets.open("word_frequency.txt").reader(Charsets.UTF_8).use { frequencies ->
-                                PinyinIndex.load(phrases, characters, frequencies)
+                    // Versioned, private cache of the shipped dictionary only.
+                    val cache = java.io.File(cacheDir, "pinyin-index-v13-format1.bin")
+                    val loaded = runCatching {
+                        cache.inputStream().use { PinyinIndex.readCompiled(it) }
+                    }.getOrElse {
+                        cache.delete()
+                        val fresh = assets.open("phrase_pinyin.txt").reader(Charsets.UTF_8).use { phrases ->
+                            assets.open("character_pinyin.txt").reader(Charsets.UTF_8).use { characters ->
+                                assets.open("word_frequency.txt").reader(Charsets.UTF_8).use { frequencies ->
+                                    PinyinIndex.load(phrases, characters, frequencies)
+                                }
                             }
                         }
+                        // Publish before serialization; first input need not wait for disk writes.
+                        index = fresh
+                        main.post { if (composing.isNotEmpty()) refreshCandidates() }
+                        val tmp = java.io.File(cache.parentFile, cache.name + ".tmp")
+                        runCatching {
+                            tmp.outputStream().use { fresh.writeCompiled(it) }
+                            check(tmp.renameTo(cache))
+                        }
+                        tmp.delete()
+                        fresh
                     }
                     index = loaded
                     main.post { if (composing.isNotEmpty()) refreshCandidates() }

@@ -1,3 +1,5 @@
+import java.net.URL
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -24,7 +26,7 @@ val downloadPhrasePinyinDictionary by tasks.registering {
     doLast {
         if (!dictionary.exists() || dictionary.length() < 100_000L) {
             dictionary.parentFile.mkdirs()
-            val source = java.net.URL(
+            val source = URL(
                 "https://raw.githubusercontent.com/mozillazg/phrase-pinyin-data/99b9fa87503f6598c94dd7c083c170b71675410b/pinyin.txt"
             )
             source.openStream().use { input ->

@@ -144,6 +144,19 @@ class LocalLexicon(context: Context) : SQLiteOpenHelper(context, "jarvis_lexicon
         }
     }
 
+    fun userEntries(): Map<String, List<String>> {
+        val found = HashMap<String, MutableList<String>>()
+        readableDatabase.rawQuery(
+            "SELECT pinyin,word FROM entries WHERE source='user' ORDER BY frequency DESC LIMIT 100000", null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val list = found.getOrPut(cursor.getString(0)) { ArrayList() }
+                if (list.size < 24) list.add(cursor.getString(1))
+            }
+        }
+        return found
+    }
+
     fun entryCount(): Int =
         readableDatabase.rawQuery("SELECT COUNT(*) FROM entries", null).use { if (it.moveToFirst()) it.getInt(0) else 0 }
 

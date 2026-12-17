@@ -25,7 +25,8 @@ class JarvisImeService : InputMethodService() {
     private var englishMode = false
     private var symbolMode = false
     private var shifted = false
-    private var currentCandidates: List<String> = emptyList()
+    private var currentCandidates: List<PinyinComposer.Choice> = emptyList()
+    private var lookupTimer: Runnable? = null
     private lateinit var composingLabel: TextView
     private lateinit var candidateRow: LinearLayout
     private lateinit var candidateScroll: HorizontalScrollView
@@ -164,7 +165,10 @@ class JarvisImeService : InputMethodService() {
         }
         if (!::lexicon.isInitialized) {
             lexicon = LocalLexicon(this)
-            worker.execute { runCatching { lexicon.importBundledDictionary() } }
+            worker.execute {
+                runCatching { lexicon.importBundledDictionary() }
+                main.post { if (composing.isNotEmpty()) refreshCandidates() }
+            }
         }
 
         val root = LinearLayout(this).apply {
@@ -303,8 +307,8 @@ class JarvisImeService : InputMethodService() {
         addKey(bottom, if (englishMode) "," else "，", .65f) {
             typeSymbol(if (englishMode) "," else "，")
         }
-        addKey(bottom, "空格", 2.8f) { handleSpace() }
-        addKey(bottom, "回车", 1.15f, true) { handleEnter() }
+        addKey(bottom, "空格", 3.5f) { handleSpace() }
+        addKey(bottom, "↵", .8f, true) { handleEnter() }
         keyArea.addView(bottom)
     }
 
@@ -327,7 +331,7 @@ class JarvisImeService : InputMethodService() {
 
     private fun handleSpace() {
         if (composing.isNotEmpty()) {
-            commitText(currentCandidates.firstOrNull() ?: composing)
+            currentCandidates.firstOrNull()?.let { commitChoice(it) } ?: commitText(composing)
         } else {
             currentInputConnection?.commitText(" ", 1)
         }
@@ -340,50 +344,70 @@ class JarvisImeService : InputMethodService() {
         }
         val query = composing
         composingLabel.text = query
-        val builtin = basicWords[query].orEmpty()
-        showCandidates(builtin, query)
-        // Run the large-dictionary lookup asynchronously. The builtin candidates
-        // remain available even while first-run dictionary import is in progress.
-        worker.execute {
-            val matches = runCatching { lexicon.search(query, 24) }.getOrDefault(emptyList())
-                .filter { it.pinyin == query && it.word.length <= 4 }
-                .map { it.word }
-            main.post {
-                if (composing == query && !englishMode && ::candidateRow.isInitialized) {
-                    showCandidates((builtin + matches).distinct().take(12), query)
+
+        // Always show a synchronous candidate, even on the first launch.
+        showCandidates(PinyinComposer(basicWords).choices(query), query)
+
+        // Cancel stale lookups: typing should never queue one DB query per keystroke.
+        lookupTimer?.let { main.removeCallbacks(it) }
+        val scheduled = Runnable {
+            worker.execute {
+                val words = runCatching {
+                    lexicon.lookupExactKeys(PinyinComposer.lookupKeys(query))
+                }.getOrDefault(emptyMap())
+                main.post {
+                    if (query != composing || englishMode || !::candidateRow.isInitialized) return@post
+                    val merged = linkedMapOf<String, List<String>>()
+                    merged.putAll(basicWords)
+                    for ((pinyin, matches) in words) {
+                        merged[pinyin] = (basicWords[pinyin].orEmpty() + matches).distinct()
+                    }
+                    showCandidates(PinyinComposer(merged).choices(query), query)
                 }
             }
         }
+        lookupTimer = scheduled
+        main.postDelayed(scheduled, 130L)
     }
 
-    private fun showCandidates(words: List<String>, raw: String) {
-        currentCandidates = words.distinct()
+    private fun showCandidates(choices: List<PinyinComposer.Choice>, raw: String) {
+        currentCandidates = choices
         candidateRow.removeAllViews()
         candidateScroll.visibility = View.VISIBLE
-        currentCandidates.forEach { word ->
+        val display = choices.take(7)
+        display.forEach { choice ->
             val label = TextView(this).apply {
-                text = word
-                textSize = 19f
+                text = if (choice.text == raw) "原拼音" else choice.text
+                textSize = if (choice.text == raw) 13f else 19f
                 setTextColor(Color.rgb(33, 38, 53))
                 gravity = Gravity.CENTER
-                setPadding(dp(14), 0, dp(14), 0)
-                setOnClickListener { commitText(word) }
+                setPadding(dp(13), 0, dp(13), 0)
+                setOnClickListener { commitChoice(choice) }
             }
             candidateRow.addView(label, LinearLayout.LayoutParams(-2, dp(44)))
         }
-        val rawLabel = TextView(this).apply {
-            text = if (words.isEmpty()) "输入拼音：$raw" else "拼音"
-            textSize = 13f
-            setTextColor(Color.rgb(98, 105, 120))
-            gravity = Gravity.CENTER
-            setPadding(dp(12), 0, dp(12), 0)
-            setOnClickListener { commitText(raw) }
+    }
+
+    /**
+     * Partial selection commits the selected Chinese word, then keeps unconsumed
+     * pinyin in the composing region, so continuous typing remains possible.
+     */
+    private fun commitChoice(choice: PinyinComposer.Choice) {
+        if (choice.consumed >= composing.length) {
+            commitText(choice.text)
+            return
         }
-        candidateRow.addView(rawLabel, LinearLayout.LayoutParams(-2, dp(44)))
+        val remaining = composing.drop(choice.consumed)
+        val connection = currentInputConnection ?: return
+        connection.commitText(choice.text, 1)
+        composing = remaining
+        connection.setComposingText(remaining, 1)
+        refreshCandidates()
     }
 
     private fun clearCandidates() {
         if (!::candidateRow.isInitialized) return
+        lookupTimer?.let { main.removeCallbacks(it) }
         currentCandidates = emptyList()
         candidateRow.removeAllViews()
         candidateScroll.visibility = View.GONE
@@ -457,6 +481,7 @@ class JarvisImeService : InputMethodService() {
             unregisterReceiver(voiceReceiver)
             receiverRegistered = false
         }
+        lookupTimer?.let { main.removeCallbacks(it) }
         worker.execute { if (::lexicon.isInitialized) lexicon.close() }
         worker.shutdown()
         super.onDestroy()

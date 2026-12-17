@@ -14,8 +14,8 @@ android {
         applicationId = "com.jarvis.ime"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "1.8.0-test"
+        versionCode = 9
+        versionName = "1.9.0-test"
     }
 
     compileOptions {
@@ -73,6 +73,8 @@ val downloadCharacterPinyinDictionary by tasks.registering {
 tasks.named("preBuild").configure { dependsOn(downloadCharacterPinyinDictionary) }
 
 dependencies {
+    implementation("net.java.dev.jna:jna:5.18.1@aar")
+    implementation("com.alphacephei:vosk-android:0.3.75@aar")
     testImplementation("junit:junit:4.13.2")
 }
 
@@ -113,3 +115,31 @@ val downloadStrokeDictionary by tasks.registering {
     }
 }
 tasks.named("preBuild").configure { dependsOn(downloadStrokeDictionary) }
+
+// Package the offline Mandarin model at build time. No runtime download.
+val prepareOfflineVoiceModel by tasks.registering {
+    val target = file("src/main/assets/vosk-cn")
+    val marker = File(target, "uuid")
+    outputs.dir(target)
+    doLast {
+        if (!marker.isFile || !File(target, "am/final.mdl").isFile) {
+            val archive = layout.buildDirectory.file("voice/vosk-cn.zip").get().asFile
+            archive.parentFile.mkdirs()
+            URL("https://alphacephei.com/vosk/models/vosk-model-small-cn-0.22.zip").openStream().use { input ->
+                archive.outputStream().use { output -> input.copyTo(output) }
+            }
+            check(archive.length() > 30_000_000L) { "Incomplete offline Chinese model" }
+            val unpacked = layout.buildDirectory.dir("voice/unpacked").get().asFile
+            delete(unpacked)
+            copy { from(zipTree(archive)); into(unpacked) }
+            val source = File(unpacked, "vosk-model-small-cn-0.22")
+            check(File(source, "am/final.mdl").isFile) { "Missing Vosk acoustic model" }
+            delete(target)
+            copy { from(source); into(target) }
+            File(target, "LICENSE.txt").writeText(URL("https://www.apache.org/licenses/LICENSE-2.0.txt").readText())
+            File(target, "SOURCE.txt").writeText("Vosk Mandarin small model 0.22 (Apache-2.0)\\nhttps://alphacephei.com/vosk/models\\n")
+            marker.writeText("jarvis-vosk-cn-0.22-v1")
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn(prepareOfflineVoiceModel) }

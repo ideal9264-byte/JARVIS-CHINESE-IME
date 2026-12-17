@@ -15,8 +15,9 @@ android {
         applicationId = "com.jarvis.ime"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "2.0.0-test"
+        versionCode = 11
+        versionName = "2.1.0-test"
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     compileOptions {
@@ -138,26 +139,7 @@ val prepareWhisperRuntime by tasks.registering {
         check(digest() == expected) { "Sherpa runtime checksum mismatch" }
     }
 }
-val prepareWhisperModel by tasks.registering {
-    val dir = file("src/main/assets/whisper-small")
-    val names = mapOf("small-encoder.int8.onnx" to 100_000_000L,
-        "small-decoder.int8.onnx" to 250_000_000L, "small-tokens.txt" to 100_000L)
-    outputs.files(names.keys.map { File(dir, it) })
-    doLast {
-        dir.mkdirs()
-        for ((name, minSize) in names) {
-            val dest = File(dir, name)
-            if (!dest.isFile || dest.length() < minSize) {
-                val tmp = File(dir, name + ".tmp")
-                URL("https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/8f3c18b/$name").openStream().use { input ->
-                    tmp.outputStream().use { output -> input.copyTo(output) }
-                }
-                check(tmp.length() >= minSize) { "Incomplete Whisper model: $name" }
-                tmp.copyTo(dest, overwrite = true); tmp.delete()
-            }
-        }
-        File(dir, "LICENSE-Whisper.txt").writeText(URL("https://raw.githubusercontent.com/openai/whisper/main/LICENSE").readText())
-        File(dir, "LICENSE-Sherpa.txt").writeText(URL("https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/v2.0.4/LICENSE").readText())
-    }
-}
-tasks.named("preBuild").configure { dependsOn(prepareWhisperRuntime, prepareWhisperModel) }
+
+// Model files are delivered separately and saved in private app storage.
+android.sourceSets.getByName("main").assets.exclude("whisper-small/**")
+tasks.named("preBuild").configure { dependsOn(prepareWhisperRuntime) }

@@ -73,6 +73,8 @@ class PinyinIndex private constructor(
             val knownWords = HashSet<String>()
             val readingWeights = HashMap<Char, MutableMap<String, Int>>()
             val whitespace = Regex("\\s+")
+            val normalizedReadings = HashMap<String, String>()
+            fun normalizeReading(raw: String): String = normalizedReadings.getOrPut(raw) { plain(raw) }
             fun corpus(word: String): Int =
                 (ln(1.0 + (frequencies[word] ?: 0)) * 32).toInt()
             fun add(table: MutableMap<String, MutableList<Ranked>>, key: String, word: String, score: Int) {
@@ -107,7 +109,7 @@ class PinyinIndex private constructor(
                     val raw = line.substringBefore('#').trim()
                     val word = raw.substringBefore(':').trim()
                     val syllables = raw.substringAfter(':', "").trim()
-                        .split(whitespace).map(::plain).filter { it.isNotEmpty() }
+                        .split(whitespace).map(::normalizeReading).filter { it.isNotEmpty() }
                     if (word.length !in 1..12 || syllables.size != word.length ||
                         !word.all { it in '\u3400'..'\u9fff' }) return@forEach
                     knownWords.add(word)
@@ -130,7 +132,7 @@ class PinyinIndex private constructor(
                     if (!Character.isValidCodePoint(code)) return@forEach
                     val word = String(Character.toChars(code))
                     row.substringAfter(':', "").split(',').forEachIndexed { i, reading ->
-                        val syllable = plain(reading.trim())
+                        val syllable = normalizeReading(reading.trim())
                         if (syllable.isNotEmpty()) {
                             add(exact, syllable, word, corpus(word) + 10 - minOf(i, 9))
                             if (word.length == 1) {
@@ -149,16 +151,19 @@ class PinyinIndex private constructor(
                 add(exact, syllable, word, score)
                 add(mixed, syllable.take(1), word, score - 60)
             }
+            // Character reading ranks are immutable after ingest. Compute each
+            // once rather than repeatedly sorting the same readings per word.
+            val preferredReadings = readings.mapValues { (ch, options) ->
+                options.sortedWith(compareByDescending<String> {
+                    readingWeights[ch]?.get(it) ?: 0
+                }.thenBy { it }).take(2)
+            }
             // Cover corpus words missing from the pronunciation list, including
             // polyphonic characters. Keep the search bounded to plausible readings.
             frequencies.forEach { (word, weight) ->
                 if (weight < 20 || word.length !in 2..8 || word in knownWords ||
                     !word.all { it in '\u3400'..'\u9fff' }) return@forEach
-                val options = word.map { ch ->
-                    readings[ch].orEmpty().sortedWith(compareByDescending<String> {
-                        readingWeights[ch]?.get(it) ?: 0
-                    }.thenBy { it }).take(2)
-                }
+                val options = word.map { ch -> preferredReadings[ch].orEmpty() }
                 if (options.any { it.isEmpty() }) return@forEach
                 val primary = options.map { it.first() }
                 phrase(word, primary)

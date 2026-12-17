@@ -7,6 +7,13 @@ import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.text.InputType
+import android.content.ClipboardManager
+import android.widget.ScrollView
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
@@ -23,7 +30,16 @@ import java.util.concurrent.Executors
 class JarvisImeService : InputMethodService() {
     private var composing = ""
     private var englishMode = false
-    private var symbolMode = false
+    // 0: alphabet, 1: numbers and punctuation, 2: symbol categories,
+    // 3: numeric keypad, 4: emoji, 5: clipboard.
+    private var panel = 0
+    private var symbolCategory = 0
+    private val recentSymbols = ArrayList<String>()
+    private var directInput = false
+    @Volatile private var index: PinyinIndex? = null
+    private var importedWords: Map<String, List<String>> = emptyMap()
+    private lateinit var toolbar: LinearLayout
+    private lateinit var candidatePanel: LinearLayout
     private var shifted = false
     private var currentCandidates: List<PinyinComposer.Choice> = emptyList()
     private var lookupTimer: Runnable? = null
@@ -164,7 +180,52 @@ class JarvisImeService : InputMethodService() {
         "suoyi" to listOf("所以"),
         "keshi" to listOf("可是"),
         "danshi" to listOf("但是"),
-        "zhende" to listOf("真的")
+        "zhende" to listOf("真的"),
+        "n" to listOf("你", "呢", "那", "能", "年"),
+        "w" to listOf("我", "无", "为", "问"),
+        "z" to listOf("在", "这", "做", "走"),
+        "s" to listOf("是", "说", "上", "谁"),
+        "b" to listOf("不", "吧", "把", "别"),
+        "d" to listOf("的", "到", "都", "对"),
+        "t" to listOf("他", "她", "它", "天"),
+        "h" to listOf("好", "和", "还", "会"),
+        "m" to listOf("吗", "没", "们", "么"),
+        "g" to listOf("个", "跟", "给", "干"),
+        "j" to listOf("就", "几", "见", "进"),
+        "q" to listOf("去", "请", "起"),
+        "l" to listOf("了", "来", "里"),
+        "x" to listOf("想", "下", "些", "小"),
+        "y" to listOf("有", "要", "也", "一"),
+        "r" to listOf("人", "让", "日"),
+        "c" to listOf("才", "从", "次"),
+        "f" to listOf("发", "分", "放"),
+        "k" to listOf("看", "可", "快"),
+        "p" to listOf("怕", "跑", "朋"),
+        "gan" to listOf("干", "感", "敢", "赶"),
+        "ganma" to listOf("干嘛", "干吗"),
+        "zai" to listOf("在", "再"),
+        "nizai" to listOf("你在"),
+        "nizaiganma" to listOf("你在干嘛", "你在干吗"),
+        "nh" to listOf("你好"),
+        "wm" to listOf("我们"),
+        "zg" to listOf("中国"),
+        "bux" to listOf("不行"),
+        "haoma" to listOf("好吗"),
+        "le" to listOf("了", "乐"),
+        "wen" to listOf("文", "问", "闻"),
+        "shou" to listOf("手", "受", "收"),
+        "ji" to listOf("机", "几", "记", "级"),
+        "kuai" to listOf("快", "块"),
+        "hen" to listOf("很", "狠"),
+        "qing" to listOf("请", "情", "清"),
+        "an" to listOf("安", "按"),
+        "jian" to listOf("见", "件", "间", "键"),
+        "fankui" to listOf("反馈"),
+        "shiyong" to listOf("使用"),
+        "neng" to listOf("能"),
+        "zhengchang" to listOf("正常"),
+        "dazi" to listOf("打字"),
+        "youhua" to listOf("优化")
     )
 
     private val voiceReceiver = object : BroadcastReceiver() {
@@ -188,6 +249,15 @@ class JarvisImeService : InputMethodService() {
         if (!::lexicon.isInitialized) {
             lexicon = LocalLexicon(this)
             worker.execute {
+                try {
+                    index = assets.open("phrase_pinyin.txt").reader(Charsets.UTF_8).use {
+                        PinyinIndex.load(it)
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.e("JarvisIME", "Offline dictionary load failed", e)
+                }
+                main.post { if (composing.isNotEmpty()) refreshCandidates() }
+                // User-imported dictionary support remains local and separate.
                 runCatching { lexicon.importBundledDictionary() }
                 main.post { if (composing.isNotEmpty()) refreshCandidates() }
             }
@@ -198,45 +268,47 @@ class JarvisImeService : InputMethodService() {
             setPadding(dp(4), dp(4), dp(4), dp(44))
             setBackgroundColor(Color.rgb(223, 227, 235))
         }
-        val toolbar = LinearLayout(this).apply {
+        toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        composingLabel = TextView(this).apply {
-            text = "JARVIS · 中文"
-            textSize = 15f
-            setTextColor(Color.rgb(64, 71, 85))
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), 0, 0, 0)
-            typeface = Typeface.DEFAULT_BOLD
+        val tools = listOf(
+            "☷" to { startActivity(Intent(this, LexiconActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
+            "语音" to { launchVoiceInput() },
+            "☺" to { switchPanel(4) },
+            "剪贴" to { switchPanel(5) },
+            "AI" to { launchVoiceInfo() },
+            "⌄" to { requestHideSelf(0) }
+        )
+        tools.forEach { (label, action) ->
+            toolbar.addView(tool(label, action), LinearLayout.LayoutParams(0, dp(34), 1f)
+                .apply { setMargins(dp(4), 0, dp(4), 0) })
         }
-        toolbar.addView(tool("☰") {
-            startActivity(Intent(this, LexiconActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }, LinearLayout.LayoutParams(dp(40), dp(36)))
-        toolbar.addView(composingLabel, LinearLayout.LayoutParams(0, dp(40), 1f))
-        toolbar.addView(tool("符号") {
-            if (composing.isNotEmpty()) finishPinyin()
-            symbolMode = !symbolMode
-            renderKeyboard()
-        }, LinearLayout.LayoutParams(dp(51), dp(36)))
-        toolbar.addView(tool("语音") { launchVoiceInput() },
-            LinearLayout.LayoutParams(dp(51), dp(36)))
-        toolbar.addView(tool("AI") { launchVoiceInfo() },
-            LinearLayout.LayoutParams(dp(40), dp(36)))
-        root.addView(toolbar)
-
+        root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(44)))
+        candidatePanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        composingLabel = TextView(this).apply {
+            textSize = 11f
+            gravity = Gravity.CENTER_VERTICAL
+            setSingleLine(true)
+            setTextColor(Color.rgb(85, 90, 100))
+            setPadding(dp(8), 0, dp(8), 0)
+        }
+        candidatePanel.addView(composingLabel, LinearLayout.LayoutParams(-1, dp(14)))
         candidateScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             isFillViewport = true
-            visibility = View.GONE
         }
         candidateRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         candidateScroll.addView(candidateRow)
-        root.addView(candidateScroll, LinearLayout.LayoutParams(-1, dp(44)))
+        candidatePanel.addView(candidateScroll, LinearLayout.LayoutParams(-1, dp(32)))
+        root.addView(candidatePanel, LinearLayout.LayoutParams(-1, dp(46)))
 
         keyArea = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root.addView(keyArea)
@@ -251,35 +323,53 @@ class JarvisImeService : InputMethodService() {
             cornerRadius = dp(radius).toFloat()
         }
 
+    private fun bindTap(view: TextView, action: () -> Unit) {
+        view.isHapticFeedbackEnabled = true
+        view.setOnTouchListener { v, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            }
+            false
+        }
+        view.setOnClickListener { action() }
+    }
+
+    private fun keyBackground(color: Int, radius: Int = 7) = RippleDrawable(
+        ColorStateList.valueOf(Color.rgb(170, 190, 215)),
+        rounded(color, radius), null
+    )
+
     private fun tool(label: String, action: () -> Unit): TextView =
         TextView(this).apply {
             text = label
             textSize = 14f
             gravity = Gravity.CENTER
-            setTextColor(Color.rgb(47, 54, 70))
-            background = rounded(Color.rgb(243, 245, 249))
-            setOnClickListener { action() }
+            setTextColor(Color.rgb(70, 75, 83))
+            background = keyBackground(Color.rgb(249, 249, 250), 18)
+            bindTap(this, action)
         }
 
     private fun addKey(
         row: LinearLayout, label: String, weight: Float = 1f,
         special: Boolean = false, action: () -> Unit
-    ) {
+    ): TextView {
         val view = TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
-            textSize = if (label.length > 2) 14f else 19f
-            setTextColor(Color.rgb(31, 35, 45))
+            setSingleLine(true)
+            textSize = if (label.length > 1) 13f else 20f
+            setTextColor(Color.rgb(25, 29, 34))
             typeface = Typeface.DEFAULT
-            background = rounded(
-                if (special) Color.rgb(194, 202, 214) else Color.WHITE, 9
+            background = keyBackground(
+                if (special) Color.rgb(190, 196, 204) else Color.WHITE
             )
             elevation = dp(1).toFloat()
-            setOnClickListener { action() }
+            bindTap(this, action)
         }
-        row.addView(view, LinearLayout.LayoutParams(0, dp(51), weight).apply {
+        row.addView(view, LinearLayout.LayoutParams(0, dp(49), weight).apply {
             setMargins(dp(2), dp(3), dp(2), dp(3))
         })
+        return view
     }
 
     private fun makeRow(): LinearLayout = LinearLayout(this).apply {
@@ -287,68 +377,181 @@ class JarvisImeService : InputMethodService() {
         gravity = Gravity.CENTER
     }
 
+    private fun switchPanel(target: Int) {
+        if (composing.isNotEmpty()) finishPinyin()
+        panel = target
+        renderKeyboard()
+    }
+
+    private fun symbol(value: String) {
+        recentSymbols.remove(value)
+        recentSymbols.add(0, value)
+        if (recentSymbols.size > 30) recentSymbols.removeAt(recentSymbols.lastIndex)
+        typeSymbol(value)
+    }
+
+    private fun addSpace(row: LinearLayout, weight: Float = 3f) {
+        val space = addKey(row, "空格", weight) { handleSpace() }
+        space.setOnLongClickListener { launchVoiceInput(); true }
+    }
+
+    private val symbolPages = listOf(
+        "中" to listOf("－ / ｜ ＼ 【 】 “ ” 「 」", "～ — ： ； 《 》 ￥ ＃ ＠ ·", "， 、 。 ？ ！ ……"),
+        "英" to listOf("- / | \\ [ ] { } < >", "~ _ : ; ( ) ' \" @ #", ", . ? ! + ="),
+        "括号" to listOf("( ) [ ] { } < > 【 】", "《 》 〈 〉 「 」 『 』 “ ”", "‘ ’ （ ） 〔 〕"),
+        "货币" to listOf("¥ $ € £ ₩ ₽ ₹ ₿ ¢ ¤", "￥ 元 圆 角 分 ₫ ₱ ฿ ₪ ₣", "₺ ₴ ₦ ₭ ₮ ₲"),
+        "数学" to listOf("+ − × ÷ / = ≠ ≈ > <", "· ± ^ % ‰ ∞ ≥ ≤ ∑ ∏", "√ ∛ ∜ ° ℃ ℉"),
+        "序号" to listOf("① ② ③ ④ ⑤ ⑥ ⑦ ⑧ ⑨ ⑩", "⑪ ⑫ ⑬ ⑭ ⑮ ⑯ ⑰ ⑱ ⑲ ⑳", "Ⅰ Ⅱ Ⅲ Ⅳ Ⅴ Ⅵ"),
+        "特殊" to listOf("★ ☆ ● ○ ◆ ◇ ■ □ ▲ △", "→ ← ↑ ↓ ↔ ↕ ✓ ✗ ♡ ♥", "♪ ♫ ♠ ♣ ♦ ☀")
+    )
+
     private fun renderKeyboard() {
         if (!::keyArea.isInitialized) return
         keyArea.removeAllViews()
-        if (symbolMode) {
-            listOf("1234567890", "@#$%&-+()/", "*\"':;!?").forEach { chars ->
-                val row = makeRow()
-                chars.forEach { ch ->
-                    addKey(row, ch.toString()) { typeSymbol(ch.toString()) }
-                }
-                keyArea.addView(row)
-            }
-        } else {
-            val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
-            rows.forEachIndexed { index, letters ->
-                val row = makeRow()
-                if (index == 1) {
-                    row.setPadding(dp(13), 0, dp(13), 0)
-                }
-                if (index == 2) {
-                    addKey(row, "⇧", 1.35f, true) {
-                        shifted = !shifted
-                        renderKeyboard()
+        when (panel) {
+            0 -> {
+                listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").forEachIndexed { index, letters ->
+                    val row = makeRow()
+                    if (index == 1) row.setPadding(dp(15), 0, dp(15), 0)
+                    if (index == 2) addKey(row, "⇧", 1.4f, true) {
+                        if (englishMode || directInput) {
+                            shifted = !shifted
+                            renderKeyboard()
+                        } else if (composing.isNotEmpty()) handleSpace()
                     }
+                    letters.forEach { ch ->
+                        val label = if ((englishMode || directInput) && !shifted)
+                            ch.toString() else ch.uppercaseChar().toString()
+                        addKey(row, label) { typeCharacter(ch) }
+                    }
+                    if (index == 2) addKey(row, "⌫", 1.4f, true) { deleteCharacter() }
+                    keyArea.addView(row)
                 }
-                letters.forEach { ch ->
-                    val label = ch.uppercaseChar().toString()
-                    addKey(row, label) { typeCharacter(ch) }
+                val bottom = makeRow()
+                addKey(bottom, "123", 1.25f, true) { switchPanel(1) }
+                addKey(bottom, if (englishMode) "," else "，", .65f) {
+                    typeSymbol(if (englishMode) "," else "，")
                 }
-                if (index == 2) addKey(row, "⌫", 1.35f, true) { deleteCharacter() }
+                addSpace(bottom, 2.95f)
+                addKey(bottom, "中/英", .78f, false) {
+                    if (composing.isNotEmpty()) finishPinyin()
+                    englishMode = !englishMode
+                    shifted = false
+                    clearCandidates()
+                    renderKeyboard()
+                }
+                addKey(bottom, "↵", 1.05f, true) { handleEnter() }
+                keyArea.addView(bottom)
+            }
+            1 -> {
+                listOf("1 2 3 4 5 6 7 8 9 0", "- / : ~ ( ) … @ “ ”")
+                    .forEach { keys ->
+                        val row = makeRow()
+                        keys.split(" ").forEach { item -> addKey(row, item) { symbol(item) } }
+                        keyArea.addView(row)
+                    }
+                val punctuation = makeRow()
+                addKey(punctuation, "符号", 1.2f, true) { switchPanel(2) }
+                listOf("。", "，", "、", "？", "！", ".").forEach { item ->
+                    addKey(punctuation, item) { symbol(item) }
+                }
+                addKey(punctuation, "⌫", 1.2f, true) { deleteCharacter() }
+                keyArea.addView(punctuation)
+                val bottom = makeRow()
+                addKey(bottom, "←", 1.3f, true) { switchPanel(0) }
+                addKey(bottom, "▦", .8f) { switchPanel(3) }
+                addSpace(bottom, 3f)
+                addKey(bottom, "↵", 1.1f, true) { handleEnter() }
+                keyArea.addView(bottom)
+            }
+            2 -> {
+                val rows = if (symbolCategory == 0) {
+                    if (recentSymbols.isEmpty()) listOf("。 ， ？ ！ ： ； （ ）", "￥ % @ # - +", "… 、 .")
+                    else recentSymbols.chunked(10).take(3).map { it.joinToString(" ") }
+                } else symbolPages[(symbolCategory - 1).coerceIn(symbolPages.indices)].second
+                for (i in 0..2) {
+                    val row = makeRow()
+                    if (i == 2) addKey(row, "123", 1.2f, true) { switchPanel(1) }
+                    rows.getOrNull(i).orEmpty().split(" ").filter { it.isNotEmpty() }
+                        .forEach { item -> addKey(row, item) { symbol(item) } }
+                    if (i == 2) addKey(row, "⌫", 1.2f, true) { deleteCharacter() }
+                    keyArea.addView(row)
+                }
+                val bar = makeRow()
+                addKey(bar, "←", .9f, true) { switchPanel(0) }
+                val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+                val tabs = makeRow()
+                (listOf("最近") + symbolPages.map { it.first }).forEachIndexed { i, name ->
+                    val tab = tool(name) { symbolCategory = i; renderKeyboard() }
+                    if (i == symbolCategory) {
+                        tab.setTextColor(Color.rgb(36, 90, 187))
+                        tab.background = keyBackground(Color.rgb(207, 219, 239), 16)
+                    }
+                    tabs.addView(tab, LinearLayout.LayoutParams(dp(48), dp(44)))
+                }
+                scroll.addView(tabs)
+                bar.addView(scroll, LinearLayout.LayoutParams(0, dp(50), 4.5f))
+                keyArea.addView(bar)
+            }
+            3 -> {
+                listOf("1 2 3", "4 5 6", "7 8 9", "← 0 ⌫").forEach { keys ->
+                    val row = makeRow()
+                    keys.split(" ").forEach { item ->
+                        addKey(row, item, special = item == "←" || item == "⌫") {
+                            when (item) {
+                                "←" -> switchPanel(1)
+                                "⌫" -> deleteCharacter()
+                                else -> symbol(item)
+                            }
+                        }
+                    }
+                    keyArea.addView(row)
+                }
+            }
+            4 -> {
+                listOf("😀 😄 😂 😊 😍 😎 🤔 😅", "👍 👏 🙏 🎉 ✨ ❤️ 💪 👀",
+                    "😢 😭 😡 😴 🤣 😮 🙂 🙃").forEach { keys ->
+                    val row = makeRow()
+                    keys.split(" ").forEach { emoji -> addKey(row, emoji) { typeSymbol(emoji) } }
+                    keyArea.addView(row)
+                }
+                val row = makeRow()
+                addKey(row, "←", 1.2f, true) { switchPanel(0) }
+                addSpace(row)
+                addKey(row, "⌫", 1.2f, true) { deleteCharacter() }
+                keyArea.addView(row)
+            }
+            5 -> {
+                val scroll = ScrollView(this)
+                val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                val clip = if (!directInput) {
+                    (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                        .primaryClip?.let { if (it.itemCount > 0) it.getItemAt(0).text else null }
+                } else null
+                box.addView(TextView(this).apply {
+                    text = "当前剪贴板 · 仅主动打开时读取，不自动保存"
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                })
+                box.addView(tool(if (clip.isNullOrEmpty()) "没有可粘贴的文本" else clip.toString().take(150)) {
+                    if (!clip.isNullOrEmpty()) { typeSymbol(clip.toString()); switchPanel(0) }
+                }, LinearLayout.LayoutParams(-1, dp(70)))
+                scroll.addView(box)
+                keyArea.addView(scroll, LinearLayout.LayoutParams(-1, dp(165)))
+                val row = makeRow()
+                addKey(row, "←", 1f, true) { switchPanel(0) }
                 keyArea.addView(row)
             }
         }
-
-        val bottom = makeRow()
-        addKey(bottom, if (symbolMode) "ABC" else "123", 1.12f, true) {
-            if (composing.isNotEmpty()) finishPinyin()
-            symbolMode = !symbolMode
-            renderKeyboard()
-        }
-        addKey(bottom, if (englishMode) "," else "，", .66f) {
-            typeSymbol(if (englishMode) "," else "，")
-        }
-        addKey(bottom, "空格", 3.2f) { handleSpace() }
-        addKey(bottom, "中/英", 1.05f, true) {
-            if (composing.isNotEmpty()) finishPinyin()
-            englishMode = !englishMode
-            symbolMode = false
-            shifted = false
-            clearCandidates()
-            renderKeyboard()
-        }
-        addKey(bottom, "换行", 1.04f, true) { handleEnter() }
-        keyArea.addView(bottom)
     }
 
     private fun typeCharacter(ch: Char) {
-        val letter = if (shifted && englishMode) ch.uppercaseChar() else ch
-        if (englishMode) {
+        val letter = if (shifted && (englishMode || directInput)) ch.uppercaseChar() else ch
+        if (englishMode || directInput) {
             currentInputConnection?.commitText(letter.toString(), 1)
             if (shifted) { shifted = false; renderKeyboard() }
             return
         }
+        if (composing.length >= 72) finishPinyin()
         composing += ch.lowercaseChar()
         currentInputConnection?.setComposingText(composing, 1)
         refreshCandidates()
@@ -375,11 +578,18 @@ class JarvisImeService : InputMethodService() {
 
     private fun handleSpace() {
         if (composing.isNotEmpty()) {
-            currentCandidates.firstOrNull()?.let { commitChoice(it) } ?: commitText(composing)
+            val choice = currentCandidates.firstOrNull { it.text != composing }
+            if (choice != null) commitChoice(choice) else if (index != null) commitText(composing)
         } else {
             currentInputConnection?.commitText(" ", 1)
         }
     }
+
+    private fun getChoices(query: String): List<PinyinComposer.Choice> =
+        PinyinComposer { key: String ->
+            (basicWords[key].orEmpty() + importedWords[key].orEmpty() +
+                index?.find(key).orEmpty()).distinct()
+        }.choices(query)
 
     private fun refreshCandidates() {
         if (!::candidateRow.isInitialized || composing.isBlank()) {
@@ -388,47 +598,48 @@ class JarvisImeService : InputMethodService() {
         }
         val query = composing
         composingLabel.text = query
+        showCandidates(getChoices(query), query)
 
-        // Always show a synchronous candidate, even on the first launch.
-        showCandidates(PinyinComposer(basicWords).choices(query), query)
-
-        // Cancel stale lookups: typing should never queue one DB query per keystroke.
+        // The packaged dictionary is indexed once; database lookup only adds
+        // locally imported user words, not a dependency for ordinary typing.
         lookupTimer?.let { main.removeCallbacks(it) }
+        if (!::lexicon.isInitialized) return
         val scheduled = Runnable {
+            if (worker.isShutdown) return@Runnable
             worker.execute {
                 val words = runCatching {
                     lexicon.lookupExactKeys(PinyinComposer.lookupKeys(query))
                 }.getOrDefault(emptyMap())
                 main.post {
-                    if (query != composing || englishMode || !::candidateRow.isInitialized) return@post
-                    val merged = linkedMapOf<String, List<String>>()
-                    merged.putAll(basicWords)
-                    for ((pinyin, matches) in words) {
-                        merged[pinyin] = (basicWords[pinyin].orEmpty() + matches).distinct()
-                    }
-                    showCandidates(PinyinComposer(merged).choices(query), query)
+                    if (query != composing || englishMode || directInput ||
+                        !::candidateRow.isInitialized) return@post
+                    importedWords = words
+                    showCandidates(getChoices(query), query)
                 }
             }
         }
         lookupTimer = scheduled
-        main.postDelayed(scheduled, 130L)
+        main.postDelayed(scheduled, 120L)
     }
 
     private fun showCandidates(choices: List<PinyinComposer.Choice>, raw: String) {
         currentCandidates = choices
         candidateRow.removeAllViews()
-        candidateScroll.visibility = View.VISIBLE
-        val display = choices.take(7)
-        display.forEach { choice ->
+        toolbar.visibility = View.GONE
+        candidatePanel.visibility = View.VISIBLE
+        candidateScroll.scrollTo(0, 0)
+        choices.forEachIndexed { i, choice ->
             val label = TextView(this).apply {
                 text = if (choice.text == raw) "原拼音" else choice.text
-                textSize = if (choice.text == raw) 13f else 19f
-                setTextColor(Color.rgb(33, 38, 53))
+                textSize = if (choice.text == raw) 12f else 17f
+                setTextColor(if (i == 0 && choice.text != raw) Color.rgb(44, 102, 198)
+                    else Color.rgb(33, 38, 45))
                 gravity = Gravity.CENTER
-                setPadding(dp(13), 0, dp(13), 0)
-                setOnClickListener { commitChoice(choice) }
+                setPadding(dp(10), 0, dp(10), 0)
+                if (i == 0 && choice.text != raw) background = keyBackground(Color.WHITE, 6)
+                bindTap(this) { commitChoice(choice) }
             }
-            candidateRow.addView(label, LinearLayout.LayoutParams(-2, dp(44)))
+            candidateRow.addView(label, LinearLayout.LayoutParams(-2, dp(30)))
         }
     }
 
@@ -454,7 +665,8 @@ class JarvisImeService : InputMethodService() {
         lookupTimer?.let { main.removeCallbacks(it) }
         currentCandidates = emptyList()
         candidateRow.removeAllViews()
-        candidateScroll.visibility = View.GONE
+        candidatePanel.visibility = View.GONE
+        toolbar.visibility = View.VISIBLE
         if (::composingLabel.isInitialized) {
             composingLabel.text = if (englishMode) "JARVIS · English" else "JARVIS · 中文"
         }
@@ -510,8 +722,17 @@ class JarvisImeService : InputMethodService() {
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         composing = ""
-        symbolMode = false
+        panel = 0
         shifted = false
+        importedWords = emptyMap()
+        val type = attribute?.inputType ?: InputType.TYPE_NULL
+        val klass = type and InputType.TYPE_MASK_CLASS
+        val variation = type and InputType.TYPE_MASK_VARIATION
+        directInput = klass == InputType.TYPE_CLASS_NUMBER || klass == InputType.TYPE_CLASS_PHONE ||
+            klass == InputType.TYPE_CLASS_DATETIME || (klass == InputType.TYPE_CLASS_TEXT &&
+            variation in listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+                InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_URI))
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {

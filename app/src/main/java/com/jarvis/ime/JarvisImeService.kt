@@ -65,13 +65,13 @@ class JarvisImeService : InputMethodService() {
     private var haptic = true
     private var sound = false
     private var traditional = false
-    private var superSuggest = false
+    @Volatile private var superSuggest = false
     private var autoSend = false
     private val prefs by lazy { getSharedPreferences("ime_preferences", MODE_PRIVATE) }
     private val toolbarDefaults = listOf("语音输入", "表情", "剪贴板", "手写找字", "常用语", "翻译")
     private var toolbarItems = toolbarDefaults
     private val learning = HashMap<String, Int>()
-    private var learnEnabled = false
+    @Volatile private var learnEnabled = false
     private var clipboardHistory = false
     private data class ClipItem(val text: String, val time: Long, val pinned: Boolean)
     private val clips = ArrayList<ClipItem>()
@@ -1439,6 +1439,36 @@ class JarvisImeService : InputMethodService() {
     @Volatile private var generation = 0
     private var candidateQuery = ""
     private var candidateFuture: java.util.concurrent.Future<*>? = null
+    // Decoder-owned bounded cache. A dictionary or preference change invalidates it.
+    private val decodedCache = object : LinkedHashMap<String, List<PinyinComposer.Choice>>(64, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<PinyinComposer.Choice>>?): Boolean = size > 64
+    }
+    private var cachedIndex: PinyinIndex? = null
+    private var cachedImports: Map<String, List<String>>? = null
+    private var cachedSuggest = false
+    @Volatile private var learningRevision = 0
+    private var cachedLearningRevision = -1
+    private var cachedLearningEnabled = false
+    private fun decodeLatest(query: String, imported: Map<String, List<String>>): List<PinyinComposer.Choice> {
+        val dictionary = index
+        val revision = learningRevision
+        val expanded = superSuggest
+        val learningEnabled = learnEnabled
+        if (cachedIndex !== dictionary || cachedImports !== imported ||
+            cachedSuggest != expanded || cachedLearningRevision != revision ||
+            cachedLearningEnabled != learningEnabled) {
+            decodedCache.clear()
+            cachedIndex = dictionary
+            cachedImports = imported
+            cachedSuggest = expanded
+            cachedLearningRevision = revision
+            cachedLearningEnabled = learningEnabled
+        }
+        decodedCache[query]?.let { return it }
+        val choices = getChoices(query, imported, correction = true)
+        if (!Thread.currentThread().isInterrupted && choices.isNotEmpty()) decodedCache[query] = choices
+        return choices
+    }
     // Bounded direct lookup for space/enter when background decoding has not finished.
     private fun immediateChoices(query: String): List<PinyinComposer.Choice> {
         if (candidateQuery == query) return currentCandidates
@@ -1495,7 +1525,7 @@ class JarvisImeService : InputMethodService() {
                 if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
                 val imported = importedWords
                 if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
-                val choices = getChoices(query, imported, correction = true)
+                val choices = decodeLatest(query, imported)
                 if (ticket != generation) return@decode
                 main.post {
                     if (ticket == generation && query == composing && !englishMode && !directInput) {
@@ -1553,6 +1583,7 @@ class JarvisImeService : InputMethodService() {
             synchronized(learning) {
                 if (learning.size >= 1500 && !learning.containsKey(choice.text)) learning.clear()
                 learning[choice.text] = ((learning[choice.text] ?: 0) + 3).coerceAtMost(30)
+                learningRevision++
                 persistLearningSoon()
             }
         }
@@ -1576,6 +1607,7 @@ class JarvisImeService : InputMethodService() {
         lookupTimer?.let { main.removeCallbacks(it) }
         generation++
         candidateFuture?.cancel(true)
+        decoder.queue.clear()
         candidateQuery = ""
         candidatesSelectable = false
         currentCandidates = emptyList()
@@ -1678,6 +1710,10 @@ class JarvisImeService : InputMethodService() {
         super.onStartInput(attribute, restarting)
         cancelInlineVoice()
         stopDeleteRepeat()
+        generation++
+        lookupTimer?.let { main.removeCallbacks(it) }
+        candidateFuture?.cancel(true)
+        decoder.queue.clear()
         composing = ""
         strokeCode = ""
         strokeGeneration++
@@ -1706,6 +1742,10 @@ class JarvisImeService : InputMethodService() {
         stopClipboardWatch()
         cancelInlineVoice()
         stopDeleteRepeat()
+        generation++
+        lookupTimer?.let { main.removeCallbacks(it) }
+        candidateFuture?.cancel(true)
+        decoder.queue.clear()
         super.onFinishInputView(finishingInput)
     }
 

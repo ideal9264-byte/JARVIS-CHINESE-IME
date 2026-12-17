@@ -1,12 +1,12 @@
 package com.jarvis.ime
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.inputmethod.InputMethodManager
-import android.content.Context
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -37,11 +37,14 @@ class MainActivity : Activity() {
             (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
                 .showInputMethodPicker()
         })
-        root.addView(actionButton("词库管理 / 导入词库") {\n            startActivity(Intent(this, LexiconActivity::class.java))\n        })\n        root.addView(actionButton("语音与 AI 功能说明") {
+        root.addView(actionButton("词库管理 / 导入词库") {
+            startActivity(Intent(this, LexiconActivity::class.java))
+        })
+        root.addView(actionButton("语音与 AI 功能说明") {
             startActivity(Intent(this, VoiceInfoActivity::class.java))
         })
         root.addView(TextView(this).apply {
-            text = "首次使用：请在系统设置中启用并选择 JARVIS 中文输入法。语音识别依赖设备已安装的识别服务。"
+            text = "首次使用：请在系统设置中启用并选择 JARVIS 中文输入法。普通语音识别依赖设备已安装的识别服务；离线识别能力正在单独集成。"
             textSize = 14f
             setTextColor(0xFF626779.toInt())
             setPadding(0, 24, 0, 0)

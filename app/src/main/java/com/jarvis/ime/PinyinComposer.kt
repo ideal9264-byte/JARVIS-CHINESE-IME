@@ -25,6 +25,7 @@ class PinyinIndex private constructor(
                 .thenBy { it.length }).take(60)
         }
     }
+    fun prepareDigits() { digits.size }
     fun findDigits(key: String): List<String> = digits[key].orEmpty()
 
     fun findExact(key: String): List<String> = exact[key].orEmpty()
@@ -203,9 +204,9 @@ class PinyinComposer(
                 if (Thread.currentThread().isInterrupted) return emptyList()
                 val letters = key.substring(start, end)
                 val full = exact(letters)
-                val options = (full.take(5) + all(letters).filter { it !in full }.take(4)).distinct()
+                val options = (full.take(5) + all(letters).asSequence().filter { it !in full }.take(4).toList()).distinct()
                 if (options.isEmpty()) continue
-                val tails = if (end < key.length) resolve(end).take(5) else emptyList()
+                val tails = if (end < key.length) resolve(end).take(4) else emptyList()
                 for ((rank, word) in options.withIndex()) {
                     val abbreviated = if (word !in full ||
                         (letters.length == 1 && letters[0] !in "aoe")) 1 else 0
@@ -297,12 +298,12 @@ class PinyinComposer(
         for (i in 0..key.length) for (letter in 'a'..'z') {
             offer(key.substring(0, i) + letter + key.substring(i), 6)
         }
-        return variants.entries.flatMap { (variant, cost) ->
+        return variants.entries.asSequence().takeWhile { !Thread.currentThread().isInterrupted }.flatMap { (variant, cost) ->
             lookupExact(variant).take(3).mapIndexed { rank, word ->
                 Correction(word, 80 - cost * 13 - rank * 8 + frequency(word))
             }
         }.sortedByDescending { it.score }.distinctBy { it.word }
-            .take(8).map { Choice(it.word, key.length) }
+            .take(8).map { Choice(it.word, key.length) }.toList()
     }
 
     companion object {

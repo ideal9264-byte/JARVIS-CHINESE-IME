@@ -26,7 +26,7 @@ class MainActivity : Activity() {
             setTextColor(0xFF20243A.toInt())
         })
         root.addView(TextView(this).apply {
-            text = "普通语音输入 + AI 语音对话"
+            text = "中文输入 · 离线 Whisper 语音"
             textSize = 16f
             setPadding(0, 12, 0, 28)
         })
@@ -40,11 +40,14 @@ class MainActivity : Activity() {
         root.addView(actionButton("词库管理 / 导入词库") {
             startActivity(Intent(this, LexiconActivity::class.java))
         })
+        root.addView(actionButton("下载 / 继续下载离线语音模型") {
+            startActivity(Intent(this, VoiceModelActivity::class.java))
+        })
         root.addView(actionButton("语音与 AI 功能说明") {
             startActivity(Intent(this, VoiceInfoActivity::class.java))
         })
         root.addView(TextView(this).apply {
-            text = "首次使用：请在系统设置中启用并选择 JARVIS 中文输入法。普通语音识别依赖设备已安装的识别服务；离线识别能力正在单独集成。"
+            text = "首次使用：请在系统设置中启用并选择 JARVIS 中文输入法。打字不需要下载语音模型；需要语音时请点击上方下载按钮。模型安装后，后续覆盖更新无需再次下载。"
             textSize = 14f
             setTextColor(0xFF626779.toInt())
             setPadding(0, 24, 0, 0)

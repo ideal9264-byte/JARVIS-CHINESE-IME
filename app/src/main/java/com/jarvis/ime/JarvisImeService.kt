@@ -55,6 +55,7 @@ class JarvisImeService : InputMethodService() {
     private val clips = ArrayList<ClipItem>()
     private val phrases = arrayListOf("你好", "谢谢", "好的", "稍等一下", "收到", "我马上回复你", "不好意思", "辛苦了")
     private var clipboardTab = false
+    private var visibleClipboard: String? = null
     private val traditionalConverter by lazy {
         if (Build.VERSION.SDK_INT < 29) null else runCatching {
             val type = Class.forName("android.icu.text.Transliterator")
@@ -380,7 +381,9 @@ class JarvisImeService : InputMethodService() {
                 try {
                     index = assets.open("phrase_pinyin.txt").reader(Charsets.UTF_8).use { phrases ->
                         assets.open("character_pinyin.txt").reader(Charsets.UTF_8).use { characters ->
-                            PinyinIndex.load(phrases, characters)
+                            assets.open("word_frequency.txt").reader(Charsets.UTF_8).use { frequencies ->
+                                PinyinIndex.load(phrases, characters, frequencies)
+                            }
                         }
                     }
                 } catch (e: Exception) {
@@ -426,7 +429,27 @@ class JarvisImeService : InputMethodService() {
         candidatePanel.addView(candidateScroll, LinearLayout.LayoutParams(-1, dp(32)))
         root.addView(candidatePanel, LinearLayout.LayoutParams(-1, dp(46)))
 
-        keyArea = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        keyArea = object : LinearLayout(this) {
+            private var downX = 0f
+            private var downY = 0f
+            override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+                if (panel != 6) return super.onInterceptTouchEvent(ev)
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) { downX = ev.x; downY = ev.y }
+                if (ev.actionMasked == MotionEvent.ACTION_MOVE &&
+                    kotlin.math.abs(ev.x - downX) > dp(25) &&
+                    kotlin.math.abs(ev.x - downX) > kotlin.math.abs(ev.y - downY)) return true
+                return false
+            }
+            override fun onTouchEvent(ev: MotionEvent): Boolean {
+                if (panel != 6) return super.onTouchEvent(ev)
+                if (ev.actionMasked == MotionEvent.ACTION_UP &&
+                    kotlin.math.abs(ev.x - downX) > dp(35)) {
+                    menuPage = if (ev.x < downX) 1 else 0
+                    renderKeyboard()
+                }
+                return true
+            }
+        }.apply { orientation = LinearLayout.VERTICAL }
         root.addView(keyArea)
         renderKeyboard()
         clearCandidates()
@@ -496,6 +519,7 @@ class JarvisImeService : InputMethodService() {
 
     private fun switchPanel(target: Int) {
         if (composing.isNotEmpty()) finishPinyin()
+        if (target == 5 && panel != 5) visibleClipboard = captureClip()
         panel = target
         renderKeyboard()
     }
@@ -526,7 +550,7 @@ class JarvisImeService : InputMethodService() {
         if (!::keyArea.isInitialized) return
         keyArea.removeAllViews()
         keyArea.setOnTouchListener(null)
-        toolbar.visibility = if (panel >= 6 || panel == 5) View.GONE else View.VISIBLE
+        toolbar.visibility = if (panel >= 6 || panel == 5 || composing.isNotEmpty()) View.GONE else View.VISIBLE
         val inset = if (singleHand == 0) 0 else (resources.displayMetrics.widthPixels * 0.20f).toInt()
         keyArea.setPadding(if (singleHand == 2) inset else 0, 0,
             if (singleHand == 1) inset else 0, 0)
@@ -734,20 +758,7 @@ class JarvisImeService : InputMethodService() {
             menuPage = 1 - menuPage; renderKeyboard()
         }
         keyArea.addView(dots, LinearLayout.LayoutParams(-1, dp(24)))
-        var startX = 0f
-        keyArea.setOnTouchListener { _, ev ->
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { startX = ev.x; true }
-                MotionEvent.ACTION_UP -> {
-                    if (kotlin.math.abs(ev.x - startX) > dp(45)) {
-                        menuPage = if (ev.x < startX) 1 else 0
-                        renderKeyboard()
-                    }
-                    true
-                }
-                else -> true
-            }
-        }
+
     }
 
     private fun runMenu(name: String) {
@@ -937,9 +948,9 @@ class JarvisImeService : InputMethodService() {
         box.addView(tool("历史记录：" + if (clipboardHistory) "开启（24小时）" else "关闭（点此启用）") {
             clipboardHistory = !clipboardHistory
             if (!clipboardHistory) { clips.removeAll { !it.pinned }; saveClips() }
-            saveSettings(); renderKeyboard()
+            saveSettings(); if (clipboardHistory) visibleClipboard = captureClip(); renderKeyboard()
         }, LinearLayout.LayoutParams(-1, dp(34)))
-        val now = captureClip()
+        val now = visibleClipboard
         if (!clipboardTab && !clipboardHistory && !now.isNullOrEmpty()) {
             box.addView(tool("当前： " + now.take(100)) { typeSymbol(now); switchPanel(0) },
                 LinearLayout.LayoutParams(-1, dp(40)))
@@ -953,7 +964,7 @@ class JarvisImeService : InputMethodService() {
                 if (i >= 0) clips[i] = item.copy(pinned = !item.pinned)
                 saveClips(); renderKeyboard()
             }, LinearLayout.LayoutParams(dp(38), dp(40)))
-            row.addView(tool("×") { clips.remove(item); saveClips(); renderKeyboard() },
+            row.addView(tool("×") { clips.remove(item); if (visibleClipboard == item.text) visibleClipboard = null; saveClips(); renderKeyboard() },
                 LinearLayout.LayoutParams(dp(34), dp(40)))
             box.addView(row)
         }
@@ -1007,13 +1018,15 @@ class JarvisImeService : InputMethodService() {
     private var candidateQuery = ""
     private fun getChoices(query: String, imported: Map<String, List<String>> = emptyMap()): List<PinyinComposer.Choice> {
         val dictionary = index
+        fun prioritize(words: List<String>): List<String> = if (!learnEnabled) words.distinct() else
+            words.distinct().sortedByDescending { word -> synchronized(learning) { learning[word] ?: 0 } }
         if (query.all { it in '2'..'9' }) {
             val local = basicWords.entries.filter { PinyinIndex.toDigits(it.key) == query }.flatMap { it.value }
-            return (local + dictionary?.findDigits(query).orEmpty()).distinct().take(40).map { PinyinComposer.Choice(it, query.length) } + PinyinComposer.Choice(query, query.length)
+            return prioritize(local + dictionary?.findDigits(query).orEmpty()).take(40).map { PinyinComposer.Choice(it, query.length) } + PinyinComposer.Choice(query, query.length)
         }
         return PinyinComposer(
-            lookup = { key -> (basicWords[key].orEmpty() + imported[key].orEmpty() + dictionary?.find(key).orEmpty()).distinct() },
-            exactLookup = { key -> (basicWords[key].orEmpty().filter { key.length > 1 || key in listOf("a","o","e") } + imported[key].orEmpty() + dictionary?.findExact(key).orEmpty()).distinct() },
+            lookup = { key -> prioritize(basicWords[key].orEmpty() + imported[key].orEmpty() + dictionary?.find(key).orEmpty()) },
+            exactLookup = { key -> prioritize(basicWords[key].orEmpty().filter { key.length > 1 || key in listOf("a","o","e") } + imported[key].orEmpty() + dictionary?.findExact(key).orEmpty()) },
             frequency = { word -> (dictionary?.weight(word) ?: 0) + synchronized(learning) { (learning[word] ?: 0).coerceAtMost(30) } },
             enableCorrection = true
         ).choices(query, if (superSuggest) 60 else 32)
@@ -1055,7 +1068,7 @@ class JarvisImeService : InputMethodService() {
         toolbar.visibility = View.GONE
         candidatePanel.visibility = View.VISIBLE
         candidateScroll.scrollTo(0, 0)
-        choices.forEachIndexed { i, choice ->
+        choices.take(if (superSuggest) 60 else 32).forEachIndexed { i, choice ->
             val label = TextView(this).apply {
                 text = if (choice.text == raw) "原拼音" else convert(choice.text)
                 textSize = if (choice.text == raw) 12f else 17f

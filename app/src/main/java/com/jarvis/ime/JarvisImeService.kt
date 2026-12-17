@@ -568,7 +568,7 @@ class JarvisImeService : InputMethodService() {
         var tries = 0
         while (composing.isNotEmpty() && tries++ < 16) {
             val before = composing
-            val choice = currentCandidates.firstOrNull()
+            val choice = (if (candidateQuery == composing) currentCandidates else getChoices(composing)).firstOrNull()
             if (choice == null || choice.text == composing || choice.consumed <= 0) {
                 commitText(composing)
                 break
@@ -580,18 +580,25 @@ class JarvisImeService : InputMethodService() {
 
     private fun handleSpace() {
         if (composing.isNotEmpty()) {
-            val choice = currentCandidates.firstOrNull { it.text != composing }
+            val choice = (if (candidateQuery == composing) currentCandidates else getChoices(composing)).firstOrNull { it.text != composing }
             if (choice != null) commitChoice(choice) else if (index != null) commitText(composing)
         } else {
             currentInputConnection?.commitText(" ", 1)
         }
     }
 
-    private fun getChoices(query: String): List<PinyinComposer.Choice> =
-        PinyinComposer { key: String ->
-            (basicWords[key].orEmpty() + importedWords[key].orEmpty() +
-                index?.find(key).orEmpty()).distinct()
-        }.choices(query)
+    private val decoder = Executors.newSingleThreadExecutor()
+    private var generation = 0
+    private var candidateQuery = ""
+    private fun getChoices(query: String, imported: Map<String, List<String>> = emptyMap()): List<PinyinComposer.Choice> {
+        val dictionary = index
+        return PinyinComposer(
+            lookup = { key -> (basicWords[key].orEmpty() + imported[key].orEmpty() + dictionary?.find(key).orEmpty()).distinct() },
+            exactLookup = { key -> (basicWords[key].orEmpty().filter { key.length > 1 || key in listOf("a","o","e") } + imported[key].orEmpty() + dictionary?.findExact(key).orEmpty()).distinct() },
+            frequency = { word -> dictionary?.weight(word) ?: 0 },
+            enableCorrection = true
+        ).choices(query, 40)
+    }
 
     private fun refreshCandidates() {
         if (!::candidateRow.isInitialized || composing.isBlank()) {
@@ -599,32 +606,28 @@ class JarvisImeService : InputMethodService() {
             return
         }
         val query = composing
+        val ticket = ++generation
         composingLabel.text = query
-        showCandidates(getChoices(query), query)
-
-        // The packaged dictionary is indexed once; database lookup only adds
-        // locally imported user words, not a dependency for ordinary typing.
+        toolbar.visibility = View.GONE
+        candidatePanel.visibility = View.VISIBLE
         lookupTimer?.let { main.removeCallbacks(it) }
-        if (!::lexicon.isInitialized) return
         val scheduled = Runnable {
-            if (worker.isShutdown) return@Runnable
-            worker.execute {
-                val words = runCatching {
-                    lexicon.lookupExactKeys(PinyinComposer.lookupKeys(query))
-                }.getOrDefault(emptyMap())
+            if (decoder.isShutdown) return@Runnable
+            decoder.execute {
+                val choices = getChoices(query)
                 main.post {
-                    if (query != composing || englishMode || directInput ||
-                        !::candidateRow.isInitialized) return@post
-                    importedWords = words
-                    showCandidates(getChoices(query), query)
+                    if (ticket == generation && query == composing && !englishMode && !directInput) {
+                        showCandidates(choices, query)
+                    }
                 }
             }
         }
         lookupTimer = scheduled
-        main.postDelayed(scheduled, 120L)
+        main.postDelayed(scheduled, 35L)
     }
 
     private fun showCandidates(choices: List<PinyinComposer.Choice>, raw: String) {
+        candidateQuery = raw
         currentCandidates = choices
         candidateRow.removeAllViews()
         toolbar.visibility = View.GONE
@@ -639,7 +642,7 @@ class JarvisImeService : InputMethodService() {
                 gravity = Gravity.CENTER
                 setPadding(dp(10), 0, dp(10), 0)
                 if (i == 0 && choice.text != raw) background = keyBackground(Color.WHITE, 6)
-                bindTap(this) { commitChoice(choice) }
+                bindTap(this) { if (candidateQuery == composing) commitChoice(choice) }
             }
             candidateRow.addView(label, LinearLayout.LayoutParams(-2, dp(30)))
         }
@@ -665,6 +668,8 @@ class JarvisImeService : InputMethodService() {
     private fun clearCandidates() {
         if (!::candidateRow.isInitialized) return
         lookupTimer?.let { main.removeCallbacks(it) }
+        generation++
+        candidateQuery = ""
         currentCandidates = emptyList()
         candidateRow.removeAllViews()
         candidatePanel.visibility = View.GONE
@@ -750,6 +755,7 @@ class JarvisImeService : InputMethodService() {
         }
         lookupTimer?.let { main.removeCallbacks(it) }
         worker.execute { if (::lexicon.isInitialized) lexicon.close() }
+        decoder.shutdownNow()
         worker.shutdown()
         super.onDestroy()
     }

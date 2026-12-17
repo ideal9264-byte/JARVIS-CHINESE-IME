@@ -410,13 +410,34 @@ class JarvisImeService : InputMethodService() {
         "jt" to listOf("今天")
     )
 
+    private data class VoiceTarget(val token: String, val packageName: String, val fieldId: Int)
+    private var voiceTarget: VoiceTarget? = null
+    private var pendingVoice: String? = null
+    private val expireVoice = Runnable { pendingVoice = null; voiceTarget = null }
+
+    private fun deliverVoice() {
+        val text = pendingVoice ?: return
+        val target = voiceTarget ?: return
+        val editor = currentInputEditorInfo ?: return
+        val connection = currentInputConnection ?: return
+        if (!isInputViewShown || editor.packageName != target.packageName ||
+            editor.fieldId != target.fieldId || privateField()) return
+        pendingVoice = null
+        voiceTarget = null
+        main.removeCallbacks(expireVoice)
+        if (!connection.commitText(text, 1)) notice("语音文字未能输入，请重试")
+    }
+
     private val voiceReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            val spoken = intent?.getStringExtra(VoiceInputActivity.EXTRA_TEXT) ?: return
-            commitText(spoken)
-            if (autoSend && !privateField() &&
-                (currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) == EditorInfo.IME_ACTION_SEND))
-                currentInputConnection?.performEditorAction(EditorInfo.IME_ACTION_SEND)
+            val target = voiceTarget ?: return
+            if (intent?.getStringExtra("voice_session") != target.token) return
+            val spoken = intent.getStringExtra(VoiceInputActivity.EXTRA_TEXT)?.take(10000) ?: return
+            if (spoken.isBlank()) return
+            pendingVoice = spoken
+            main.removeCallbacks(expireVoice)
+            main.postDelayed(expireVoice, 30000L)
+            deliverVoice()
         }
     }
 
@@ -1456,7 +1477,16 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun launchVoiceInput() {
+        val editor = currentInputEditorInfo ?: return
+        if (privateField()) { notice("隐私输入框不支持录音"); return }
+        if (composing.isNotEmpty()) finishPinyin()
+        pendingVoice = null
+        main.removeCallbacks(expireVoice)
+        val token = java.util.UUID.randomUUID().toString()
+        voiceTarget = VoiceTarget(token, editor.packageName ?: return, editor.fieldId)
+        main.postDelayed(expireVoice, 600000L)
         startActivity(Intent(this, VoiceInputActivity::class.java)
+            .putExtra("voice_session", token)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
@@ -1488,6 +1518,7 @@ class JarvisImeService : InputMethodService() {
         super.onStartInputView(info, restarting)
         clearCandidates()
         renderKeyboard()
+        main.post { deliverVoice() }
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -1497,6 +1528,9 @@ class JarvisImeService : InputMethodService() {
 
     override fun onDestroy() {
         stopDeleteRepeat()
+        main.removeCallbacks(expireVoice)
+        pendingVoice = null
+        voiceTarget = null
         candidateFuture?.cancel(true)
         if (receiverRegistered) {
             unregisterReceiver(voiceReceiver)

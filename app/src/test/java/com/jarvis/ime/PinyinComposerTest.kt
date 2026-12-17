@@ -167,6 +167,23 @@ class PinyinComposerTest {
         assertTrue("你好" in index.findExact("nihao"))
     }
 
+    @Test fun compiledDictionaryRoundTripPreservesRankingAndAbbreviations() {
+        val index = PinyinIndex.load(StringReader("你好: nǐ hǎo\n中国: zhōng guó\n"),
+            null, StringReader("你好 1000 n\n中国 500 n\n"))
+        val bytes = java.io.ByteArrayOutputStream()
+        index.writeCompiled(bytes)
+        val data = bytes.toByteArray()
+        val restored = PinyinIndex.readCompiled(data.inputStream())
+        assertEquals(index.keyCount, restored.keyCount)
+        for (key in listOf("nihao", "nh", "zg", "zhongguo", "nhao")) {
+            assertEquals(index.find(key), restored.find(key))
+        }
+        assertEquals(index.weight("你好"), restored.weight("你好"))
+        restored.prepareDigits()
+        assertTrue("你好" in restored.findDigits(PinyinIndex.toDigits("nihao")))
+        assertTrue(runCatching { PinyinIndex.readCompiled(data.copyOf(5).inputStream()) }.isFailure)
+    }
+
     @Test fun packagedDataContainsRealWordsAndCharacters() {
         fun asset(name: String): File = listOf(
             File("src/main/assets", name), File("app/src/main/assets", name)

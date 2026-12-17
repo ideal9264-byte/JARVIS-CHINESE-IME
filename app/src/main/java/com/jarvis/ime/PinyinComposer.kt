@@ -1,6 +1,10 @@
 package com.jarvis.ime
 
 import java.io.Reader
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.text.Normalizer
 import java.util.Locale
 import kotlin.math.ln
@@ -41,7 +45,61 @@ class PinyinIndex private constructor(
         (ln(1.0 + (frequencies[word] ?: 0)) * 3.0).toInt().coerceAtMost(44)
     val keyCount: Int get() = exact.size + mixed.size
 
+    /** Versioned binary cache; contains only the shipped public dictionary. */
+    fun writeCompiled(output: OutputStream) {
+        val out = DataOutputStream(output.buffered())
+        out.writeInt(0x4A494D45)
+        out.writeInt(1)
+        fun writeTable(table: Map<String, List<String>>) {
+            out.writeInt(table.size)
+            for ((key, words) in table) {
+                out.writeUTF(key)
+                out.writeShort(words.size)
+                words.forEach { out.writeUTF(it) }
+            }
+        }
+        writeTable(exact)
+        writeTable(mixed)
+        out.writeInt(frequencies.size)
+        for ((word, frequency) in frequencies) {
+            out.writeUTF(word)
+            out.writeInt(frequency)
+        }
+        out.flush()
+    }
+
     companion object {
+        fun readCompiled(input: InputStream): PinyinIndex {
+            val data = DataInputStream(input.buffered())
+            require(data.readInt() == 0x4A494D45 && data.readInt() == 1) { "Invalid dictionary format" }
+            fun readTable(cap: Int): Map<String, List<String>> {
+                val size = data.readInt()
+                require(size in 0..2000000)
+                val table = HashMap<String, List<String>>(size)
+                repeat(size) {
+                    val key = data.readUTF()
+                    require(key.length in 1..32)
+                    val n = data.readUnsignedShort()
+                    require(n in 1..cap)
+                    table[key] = List(n) { data.readUTF().also { require(it.length in 1..24) } }
+                }
+                return table
+            }
+            val exact = readTable(180)
+            val mixed = readTable(96)
+            val n = data.readInt()
+            require(n in 0..2000000)
+            val frequencies = HashMap<String, Int>(n)
+            repeat(n) {
+                val word = data.readUTF()
+                val frequency = data.readInt()
+                require(word.length in 1..8 && frequency > 0)
+                frequencies[word] = frequency
+            }
+            require(data.read() == -1) { "Unexpected dictionary data" }
+            return PinyinIndex(exact, mixed, frequencies)
+        }
+
         fun toDigits(key: String): String = key.map { ch ->
             when(ch) {
                 in 'a'..'c' -> '2'; in 'd'..'f' -> '3'; in 'g'..'i' -> '4'

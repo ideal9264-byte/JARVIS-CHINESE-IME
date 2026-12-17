@@ -1,0 +1,55 @@
+package com.jarvis.ime
+
+import java.io.StringReader
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Test
+
+class PinyinComposerTest {
+    @Test fun fullAndMixedPinyin() {
+        val dictionary = mapOf(
+            "n" to listOf("你"), "ni" to listOf("你"),
+            "nihao" to listOf("你好"), "hao" to listOf("好"),
+            "zai" to listOf("在"), "gan" to listOf("干"),
+            "ma" to listOf("嘛"), "ganma" to listOf("干嘛"),
+            "shijie" to listOf("世界"), "women" to listOf("我们"),
+            "jintian" to listOf("今天")
+        )
+        val composer = PinyinComposer(dictionary)
+        assertEquals("你好世界", composer.choices("nihaoshijie").first().text)
+        assertEquals("你在干嘛", composer.choices("nzaiganma").first().text)
+        assertEquals("我们今天", composer.choices("womenjintian").first().text)
+        assertEquals(5, composer.choices("nihaox").first().consumed)
+        assertEquals("你好", composer.choices("nihaox").first().text)
+        assertEquals("xyz", composer.choices("xyz").last().text)
+    }
+
+    @Test fun indexMatchesSyllableBoundariesAndCharacters() {
+        val index = PinyinIndex.load(
+            StringReader("你好: nǐ hǎo\n干嘛: gàn má\n中国: zhōng guó\n旅行: lǚ xíng\n"),
+            StringReader("U+4E2D: zhōng,zhòng # 中\nU+946B: xīn # 鑫\n")
+        )
+        assertTrue("你好" in index.find("nihao"))
+        assertTrue("你好" in index.find("nh"))
+        assertTrue("你好" in index.find("nhao"))
+        assertTrue("干嘛" in index.find("ganm"))
+        assertTrue("中国" in index.find("zg"))
+        assertTrue("旅行" in index.find("lvxing"))
+        assertTrue("鑫" in index.find("xin"))
+        assertTrue("中" in index.find("zhong"))
+    }
+
+    @Test fun packagedDataContainsRealWordsAndCharacters() {
+        fun asset(name: String): File = listOf(
+            File("src/main/assets", name), File("app/src/main/assets", name)
+        ).first { it.isFile }
+        val index = asset("phrase_pinyin.txt").reader().use { p ->
+            asset("character_pinyin.txt").reader().use { c -> PinyinIndex.load(p,c) }
+        }
+        assertTrue(index.keyCount > 10000)
+        assertTrue("你好" in index.find("nihao"))
+        assertTrue("干嘛" in index.find("ganma"))
+        assertTrue("鑫" in index.find("xin"))
+        assertTrue("中" in index.find("zhong"))
+    }
+}

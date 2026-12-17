@@ -1409,6 +1409,7 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun finishPinyin() {
+        cancelPendingSpace()
         if (composing.isEmpty()) return
         // Panel switching commits once, rather than repeatedly editing the host
         // field and scheduling then cancelling a decoder job for each segment.
@@ -1425,13 +1426,33 @@ class JarvisImeService : InputMethodService() {
         commitText(result.toString())
     }
 
+    // A space is a selection request, not a request to guess from stale prefixes.
+    private var pendingSpaceQuery: String? = null
+    private var pendingExtraSpace = false
+    private fun cancelPendingSpace() {
+        pendingSpaceQuery = null
+        pendingExtraSpace = false
+    }
+
     private fun handleSpace() {
-        if (composing.isNotEmpty()) {
-            val choice = immediateChoices(composing).firstOrNull { it.text != composing }
-            if (choice != null) commitChoice(choice) else if (candidateQuery == composing && index != null) commitText(composing)
-        } else {
+        if (composing.isEmpty()) {
             currentInputConnection?.commitText(" ", 1)
+            return
         }
+        if (pendingSpaceQuery != null) {
+            pendingExtraSpace = true
+            return
+        }
+        if (candidateQuery == composing && candidatesSelectable) {
+            val choice = currentCandidates.firstOrNull()
+            if (choice != null) commitChoice(choice)
+            return
+        }
+        val query = composing
+        pendingSpaceQuery = query
+        pendingExtraSpace = false
+        // Keep the current decoder request alive even if the next letters arrive.
+        refreshCandidates()
     }
 
     private val decoder = java.util.concurrent.ThreadPoolExecutor(1, 1, 0L,
@@ -1510,8 +1531,15 @@ class JarvisImeService : InputMethodService() {
             return
         }
         val query = composing
-        val ticket = ++generation
         composingLabel.text = query
+        // Subsequent letters stay in the composing buffer while the requested
+        // prefix is decoded. Do not cancel that explicit selection.
+        val pending = pendingSpaceQuery
+        if (pending != null && pending != query && query.startsWith(pending)) {
+            candidatesSelectable = false
+            return
+        }
+        val ticket = ++generation
         // Do not allow a selection from an earlier query.
         if (candidateQuery != query) candidatesSelectable = false
         toolbar.visibility = View.GONE
@@ -1528,7 +1556,14 @@ class JarvisImeService : InputMethodService() {
                 val choices = decodeLatest(query, imported)
                 if (ticket != generation) return@decode
                 main.post {
-                    if (ticket == generation && query == composing && !englishMode && !directInput) {
+                    if (ticket != generation || englishMode || directInput) return@post
+                    if (pendingSpaceQuery == query && composing.startsWith(query)) {
+                        val extra = pendingExtraSpace
+                        cancelPendingSpace()
+                        val choice = choices.firstOrNull() ?: PinyinComposer.Choice(query, query.length)
+                        commitChoice(choice)
+                        if (extra) handleSpace()
+                    } else if (query == composing) {
                         showCandidates(choices, query)
                     }
                 }
@@ -1603,6 +1638,7 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun clearCandidates() {
+        cancelPendingSpace()
         if (!::candidateRow.isInitialized) return
         lookupTimer?.let { main.removeCallbacks(it) }
         generation++
@@ -1620,6 +1656,7 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun deleteCharacter() {
+        cancelPendingSpace()
         cancelInlineVoice()
         if (composing.isNotEmpty() && !englishMode) {
             composing = composing.dropLast(1)
@@ -1643,6 +1680,7 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun handleEnter() {
+        cancelPendingSpace()
         if (composing.isNotEmpty()) {
             handleSpace()
             return
@@ -1710,6 +1748,7 @@ class JarvisImeService : InputMethodService() {
         super.onStartInput(attribute, restarting)
         cancelInlineVoice()
         stopDeleteRepeat()
+        cancelPendingSpace()
         generation++
         lookupTimer?.let { main.removeCallbacks(it) }
         candidateFuture?.cancel(true)

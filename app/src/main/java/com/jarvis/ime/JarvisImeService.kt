@@ -17,7 +17,7 @@ import android.widget.TextView
 
 class JarvisImeService : InputMethodService() {
     private var composing = ""
-    private lateinit var candidate: TextView
+    private lateinit var candidate: TextView\n    private lateinit var candidateRow: LinearLayout\n    private lateinit var lexicon: LocalLexicon\n    private val lexiconWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var receiverRegistered = false
     private val voiceReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -117,7 +117,7 @@ class JarvisImeService : InputMethodService() {
         if (composing.isNotEmpty()) {
             composing = composing.dropLast(1)
             currentInputConnection?.setComposingText(composing, 1)
-            candidate.text = composing.ifEmpty { "JARVIS · 中文" }
+            candidate.text = composing.ifEmpty { "JARVIS · 中文" }\n            refreshCandidates()
         } else {
             currentInputConnection?.deleteSurroundingText(1, 0)
         }

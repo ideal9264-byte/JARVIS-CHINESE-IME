@@ -250,8 +250,10 @@ class JarvisImeService : InputMethodService() {
             lexicon = LocalLexicon(this)
             worker.execute {
                 try {
-                    index = assets.open("phrase_pinyin.txt").reader(Charsets.UTF_8).use {
-                        PinyinIndex.load(it)
+                    index = assets.open("phrase_pinyin.txt").reader(Charsets.UTF_8).use { phrases ->
+                        assets.open("character_pinyin.txt").reader(Charsets.UTF_8).use { characters ->
+                            PinyinIndex.load(phrases, characters)
+                        }
                     }
                 } catch (e: Exception) {
                     android.util.Log.e("JarvisIME", "Offline dictionary load failed", e)

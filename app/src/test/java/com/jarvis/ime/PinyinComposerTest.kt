@@ -93,6 +93,17 @@ class PinyinComposerTest {
         }
     }
 
+    @Test fun adjacentTypoRanksAboveUnrelatedInitials() {
+        val full = mapOf("nihao" to listOf("你好"))
+        val composer = PinyinComposer(
+            lookup = { if (it == "nihao") full[it].orEmpty() else if (it == "nijao") listOf("无关词") else emptyList() },
+            exactLookup = { full[it].orEmpty() },
+            enableCorrection = true
+        )
+        assertEquals("你好", composer.choices("nijao").first().text)
+        assertEquals("你好", composer.choices("nihao").first().text)
+    }
+
     @Test fun packagedDataContainsRealWordsAndCharacters() {
         fun asset(name: String): File = listOf(
             File("src/main/assets", name), File("app/src/main/assets", name)

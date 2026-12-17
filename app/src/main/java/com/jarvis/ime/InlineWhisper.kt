@@ -13,6 +13,7 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
+import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import java.util.concurrent.Executors
 
@@ -26,6 +27,7 @@ class InlineWhisper(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     private var active: Session? = null
     private var engine: OfflineRecognizer? = null
+    private var usingDialect = false
     private var closed = false
     val busy: Boolean get() = active != null
 
@@ -36,7 +38,8 @@ class InlineWhisper(private val context: Context) {
             done(null, "请先授权麦克风")
             return
         }
-        if (!VoiceModelStore.ready(context)) {
+        val dialect = DialectModelStore.ready(context)
+        if (!dialect && !VoiceModelStore.ready(context)) {
             done(null, "请先在 JARVIS 主界面下载离线语音模型")
             return
         }
@@ -45,16 +48,28 @@ class InlineWhisper(private val context: Context) {
         fun update(message: String) {
             main.post { if (active === session && !session.cancel) status(message) }
         }
-        update("准备 Whisper 模型…")
+        update("正在准备离线语音…")
         executor.execute {
             var recorder: AudioRecord? = null
             var result: String? = null
             var error: String? = null
             try {
+                if (engine != null && usingDialect != dialect) {
+                    engine?.release()
+                    engine = null
+                }
                 if (engine == null && !session.cancel) {
                     val config = OfflineRecognizerConfig(
                         featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
-                        modelConfig = OfflineModelConfig(
+                        modelConfig = if (dialect) OfflineModelConfig(
+                            senseVoice = OfflineSenseVoiceModelConfig(
+                                model = DialectModelStore.file(context, "model.int8.onnx").absolutePath,
+                                language = "auto",
+                                useInverseTextNormalization = true
+                            ),
+                            tokens = DialectModelStore.file(context, "tokens.txt").absolutePath,
+                            numThreads = 2, debug = false, provider = "cpu", modelType = "sense_voice"
+                        ) else OfflineModelConfig(
                             whisper = OfflineWhisperModelConfig(
                                 encoder = VoiceModelStore.file(context, "small-encoder.int8.onnx").absolutePath,
                                 decoder = VoiceModelStore.file(context, "small-decoder.int8.onnx").absolutePath,
@@ -62,13 +77,14 @@ class InlineWhisper(private val context: Context) {
                                 task = "transcribe"
                             ),
                             tokens = VoiceModelStore.file(context, "small-tokens.txt").absolutePath,
-                            numThreads = 4,
+                            numThreads = 2,
                             debug = false,
                             provider = "cpu",
                             modelType = "whisper"
                         )
                     )
                     engine = OfflineRecognizer(null, config)
+                    usingDialect = dialect
                 }
                 if (!session.cancel && !session.finish) {
                     val rate = 16000
@@ -105,7 +121,7 @@ class InlineWhisper(private val context: Context) {
                         try {
                             stream.acceptWaveform(samples.copyOf(count), rate)
                             decoder.decode(stream)
-                            result = decoder.getResult(stream).text.trim()
+                            result = SpeechTextCleanup.clean(decoder.getResult(stream).text)
                         } finally { stream.release() }
                     } else if (!session.cancel) error = "未检测到有效语音，请重试"
                 }

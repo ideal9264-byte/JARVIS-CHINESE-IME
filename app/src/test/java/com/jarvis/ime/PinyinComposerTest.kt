@@ -124,6 +124,37 @@ class PinyinComposerTest {
         assertEquals("我们今天去玩", composer.choices("womenjintianquwan").first().text)
     }
 
+    @Test fun continuousTypingWithRealDictionary() {
+        fun asset(name: String): File = listOf(
+            File("src/main/assets", name), File("app/src/main/assets", name)
+        ).first { it.isFile }
+        val index = asset("phrase_pinyin.txt").reader().use { p ->
+            asset("character_pinyin.txt").reader().use { c ->
+                asset("word_frequency.txt").reader().use { f -> PinyinIndex.load(p, c, f) }
+            }
+        }
+        val composer = PinyinComposer(index::find, index::findExact, index::weight, true)
+        val inputs = listOf("nihaoshijie", "womenjintianquwan", "woxiangshuruzhongwen", "nihao", "zhongguo")
+        val times = ArrayList<Long>()
+        for (input in inputs) {
+            val sequence = (1..input.length).map { input.take(it) } +
+                (input.length - 1 downTo 1).map { input.take(it) }
+            for (query in sequence) {
+                val start = System.nanoTime()
+                val choices = composer.choices(query, 64)
+                times.add(System.nanoTime() - start)
+                assertTrue(choices.isNotEmpty())
+                assertTrue(choices.size <= 64)
+                assertTrue(choices.all { it.consumed in 1..query.length })
+                assertEquals(query, choices.last().text)
+            }
+        }
+        val ordered = times.sorted()
+        println("Real dictionary decode: samples=" + ordered.size +
+            ", p50_ms=" + ordered[ordered.size / 2] / 1e6 +
+            ", p95_ms=" + ordered[(ordered.size * 95 / 100).coerceAtMost(ordered.lastIndex)] / 1e6)
+    }
+
     @Test fun packagedDataContainsRealWordsAndCharacters() {
         fun asset(name: String): File = listOf(
             File("src/main/assets", name), File("app/src/main/assets", name)

@@ -64,7 +64,7 @@ class LocalLexicon(context: Context) : SQLiteOpenHelper(context, "jarvis_lexicon
 
     /** Query many exact pinyin segments at once; never offer unrelated prefix phrases. */
     fun lookupExactKeys(rawKeys: Set<String>): Map<String, List<String>> {
-        val keys = rawKeys.filter { it.length in 2..16 }.distinct().take(300)
+        val keys = rawKeys.filter { it.length in 1..16 }.distinct().take(300)
         if (keys.isEmpty()) return emptyMap()
         val placeholders = List(keys.size) { "?" }.joinToString(",")
         val found = linkedMapOf<String, MutableList<String>>()
@@ -86,19 +86,56 @@ class LocalLexicon(context: Context) : SQLiteOpenHelper(context, "jarvis_lexicon
 
     fun importBundledDictionary() {
         val db = writableDatabase
-        if (db.rawQuery("SELECT COUNT(*) FROM entries WHERE source='bundled'", null).use { it.moveToFirst() && it.getInt(0) > 0 }) return
+        val hasPhrases = db.rawQuery("SELECT 1 FROM entries WHERE source='bundled' LIMIT 1", null)
+            .use { it.moveToFirst() }
+        val hasSingles = db.rawQuery("SELECT 1 FROM entries WHERE source='derived' LIMIT 1", null)
+            .use { it.moveToFirst() }
+        if (hasPhrases && hasSingles) return
+        val derived = HashMap<Pair<String, String>, Int>()
         app.assets.open("phrase_pinyin.txt").bufferedReader(Charsets.UTF_8).useLines { lines ->
             db.beginTransaction()
             try {
                 lines.forEach { raw ->
                     val parsed = parseLine(raw) ?: return@forEach
-                    val values = ContentValues().apply {
-                        put("word", parsed.first)
-                        put("pinyin", parsed.second)
-                        put("frequency", parsed.third)
-                        put("source", "bundled")
+                    if (!hasPhrases) {
+                        val values = ContentValues().apply {
+                            put("word", parsed.first)
+                            put("pinyin", parsed.second)
+                            put("frequency", parsed.third)
+                            put("source", "bundled")
+                        }
+                        db.insertWithOnConflict(
+                            "entries", null, values, SQLiteDatabase.CONFLICT_IGNORE
+                        )
                     }
-                    db.insertWithOnConflict("entries", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+                    if (!hasSingles) {
+                        val syllables = raw.substringAfter(':', "")
+                            .trim().split(Regex("\\s+")).map { normalizePinyin(it) }
+                        val word = parsed.first
+                        if (syllables.size == word.length && word.length in 2..12 &&
+                            word.all { it in '\u3400'..'\u9fff' }) {
+                            word.forEachIndexed { index, character ->
+                                val reading = syllables[index]
+                                if (reading.isNotEmpty()) {
+                                    val pair = character.toString() to reading
+                                    derived[pair] = (derived[pair] ?: 0) + 1
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!hasSingles) {
+                    derived.forEach { (pair, weight) ->
+                        val values = ContentValues().apply {
+                            put("word", pair.first)
+                            put("pinyin", pair.second)
+                            put("frequency", weight)
+                            put("source", "derived")
+                        }
+                        db.insertWithOnConflict(
+                            "entries", null, values, SQLiteDatabase.CONFLICT_IGNORE
+                        )
+                    }
                 }
                 db.setTransactionSuccessful()
             } finally {
@@ -125,12 +162,12 @@ class LocalLexicon(context: Context) : SQLiteOpenHelper(context, "jarvis_lexicon
 
     companion object {
         fun normalizePinyin(value: String): String {
-            val lower = value.lowercase(Locale.ROOT)
+            val lower = value.lowercase(Locale.ROOT).replace("u:", "v").replace("ü", "v")
             val decomposed = Normalizer.normalize(lower, Normalizer.Form.NFD)
             val plain = buildString {
                 decomposed.forEach { ch ->
                     val type = Character.getType(ch)
-                    if (type != Character.NON_SPACING_MARK.toInt() && ch.isLetter()) append(ch)
+                    if (type != Character.NON_SPACING_MARK.toInt() && ch in 'a'..'z') append(ch)
                 }
             }
             return plain.replace("ü", "v").replace("u:", "v").replace(" ", "")

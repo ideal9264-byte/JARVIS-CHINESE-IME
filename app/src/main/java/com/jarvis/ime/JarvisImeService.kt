@@ -193,7 +193,7 @@ class JarvisImeService : InputMethodService() {
 
         candidateScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            fillViewport = true
+            isFillViewport = true
             visibility = View.GONE
         }
         candidateRow = LinearLayout(this).apply {

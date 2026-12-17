@@ -16,7 +16,7 @@ class PinyinIndex private constructor(
             s.lowercase(Locale.ROOT).replace("u:", "v"), Normalizer.Form.NFD
         ).replace("u\u0308", "v").filter { it in 'a'..'z' }
 
-        fun load(reader: Reader): PinyinIndex {
+        fun load(reader: Reader, characterReader: Reader? = null): PinyinIndex {
             data class Ranked(val word: String, val score: Int)
             val table = HashMap<String, MutableList<Ranked>>()
             val counts = HashMap<Pair<String, String>, Int>()
@@ -50,6 +50,20 @@ class PinyinIndex private constructor(
                     }
                 }
             }
+            characterReader?.buffered()?.useLines { lines ->
+                lines.forEach { line ->
+                    val row = line.substringBefore('#').trim()
+                    if (!row.startsWith("U+")) return@forEach
+                    val code = row.substringAfter("U+").substringBefore(':').trim().toIntOrNull(16)
+                        ?: return@forEach
+                    if (!Character.isValidCodePoint(code)) return@forEach
+                    val word = String(Character.toChars(code))
+                    row.substringAfter(':', "").split(',').forEachIndexed { i, reading ->
+                        val syllable = plain(reading.trim())
+                        if (syllable.isNotEmpty()) add(syllable, word, 190 - minOf(i, 20))
+                    }
+                }
+            }
             counts.forEach { (pair, frequency) ->
                 val (syllable, word) = pair
                 add(syllable, word, 350 + minOf(frequency, 500))
@@ -58,7 +72,7 @@ class PinyinIndex private constructor(
             return PinyinIndex(table.mapValues { (_, ranked) ->
                 ranked.sortedWith(compareByDescending<Ranked> { it.score }
                     .thenBy { it.word.length }.thenBy { it.word })
-                    .map { it.word }.distinct().take(40)
+                    .map { it.word }.distinct().take(180)
             })
         }
     }
@@ -70,7 +84,7 @@ class PinyinComposer(private val lookup: (String) -> List<String>) {
     data class Choice(val text: String, val consumed: Int)
     private data class Path(val text: String, val consumed: Int, val score: Int)
 
-    fun choices(raw: String, count: Int = 24): List<Choice> {
+    fun choices(raw: String, count: Int = 120): List<Choice> {
         val key = raw.lowercase(Locale.ROOT).take(80)
         if (key.isBlank()) return emptyList()
         val cache = arrayOfNulls<List<Path>>(key.length + 1)

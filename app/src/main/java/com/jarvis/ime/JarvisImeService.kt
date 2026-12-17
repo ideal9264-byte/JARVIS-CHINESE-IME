@@ -247,6 +247,7 @@ class JarvisImeService : InputMethodService() {
     private lateinit var candidateScroll: HorizontalScrollView
     private lateinit var keyArea: LinearLayout
     private val keyboardCache = LinkedHashMap<String, List<View>>()
+    private val audioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager }
     private var displayedKeyboard: String? = null
     private var candidatesSelectable = false
     private var learningSave: Runnable? = null
@@ -525,7 +526,9 @@ class JarvisImeService : InputMethodService() {
             gravity = Gravity.CENTER_VERTICAL
         }
         populateToolbar()
-        root.addView(toolbar, LinearLayout.LayoutParams(-1, dp(46)))
+        val headerArea = android.widget.FrameLayout(this)
+        root.addView(headerArea, LinearLayout.LayoutParams(-1, dp(46)))
+        headerArea.addView(toolbar, android.widget.FrameLayout.LayoutParams(-1, -1))
         voiceBar = makeRow().apply { visibility = View.GONE }
         voiceStatus = TextView(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -540,7 +543,7 @@ class JarvisImeService : InputMethodService() {
         }
         voiceBar.addView(voiceStop, LinearLayout.LayoutParams(dp(58), dp(40)))
         voiceBar.addView(tool("取消") { cancelInlineVoice() }, LinearLayout.LayoutParams(dp(58), dp(40)))
-        root.addView(voiceBar, LinearLayout.LayoutParams(-1, dp(44)))
+        headerArea.addView(voiceBar, android.widget.FrameLayout.LayoutParams(-1, -1))
         candidatePanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -563,7 +566,7 @@ class JarvisImeService : InputMethodService() {
         }
         candidateScroll.addView(candidateRow)
         candidatePanel.addView(candidateScroll, LinearLayout.LayoutParams(-1, dp(32)))
-        root.addView(candidatePanel, LinearLayout.LayoutParams(-1, dp(46)))
+        headerArea.addView(candidatePanel, android.widget.FrameLayout.LayoutParams(-1, -1))
 
         keyArea = object : LinearLayout(this) {
             private var downX = 0f
@@ -603,7 +606,7 @@ class JarvisImeService : InputMethodService() {
         view.setOnTouchListener { v, event ->
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
                 if (haptic) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                if (sound) (getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager).playSoundEffect(android.media.AudioManager.FX_KEY_CLICK, 0.35f)
+                if (sound) audioManager.playSoundEffect(android.media.AudioManager.FX_KEY_CLICK, 0.35f)
             }
             false
         }
@@ -755,8 +758,8 @@ class JarvisImeService : InputMethodService() {
 
     private fun renderKeyboard() {
         if (!::keyArea.isInitialized) return
-        cancelInlineVoice()
-        val cacheKey = if (panel in listOf(0, 1, 3, 6)) "$panel:$englishMode:$directInput:$shifted:$nineKey:$keyHeight:$keyFont:$keyGap:$menuPage" else null
+        if (voiceActive) cancelInlineVoice()
+        val cacheKey = if (panel in listOf(0, 1, 3)) "$panel:$englishMode:$directInput:$shifted:$nineKey:$keyHeight:$keyFont:$keyGap:$menuPage" else null
         keyArea.setOnTouchListener(null)
         toolbar.visibility = if (panel >= 6 || panel == 5 || composing.isNotEmpty()) View.GONE else View.VISIBLE
         val width = if (singleHand == 0) keyboardWidth else minOf(keyboardWidth, 80)
@@ -1518,9 +1521,12 @@ class JarvisImeService : InputMethodService() {
         }
         val remaining = composing.drop(choice.consumed)
         val connection = currentInputConnection ?: return
-        connection.commitText(convert(choice.text), 1)
-        composing = remaining
-        connection.setComposingText(remaining, 1)
+        connection.beginBatchEdit()
+        try {
+            connection.commitText(convert(choice.text), 1)
+            composing = remaining
+            connection.setComposingText(remaining, 1)
+        } finally { connection.endBatchEdit() }
         refreshCandidates()
     }
 
@@ -1560,7 +1566,6 @@ class JarvisImeService : InputMethodService() {
     private fun commitText(value: String) {
         currentInputConnection?.commitText(value, 1)
         composing = ""
-        currentInputConnection?.finishComposingText()
         clearCandidates()
     }
 

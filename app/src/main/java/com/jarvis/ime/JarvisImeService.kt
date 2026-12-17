@@ -495,7 +495,10 @@ class JarvisImeService : InputMethodService() {
             worker.execute {
                 try {
                     // Versioned, private cache of the shipped dictionary only.
-                    val cache = java.io.File(cacheDir, "pinyin-index-v13-format1.bin")
+                    val buildStamp = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
+                    val cache = java.io.File(cacheDir, "pinyin-index-format1-$buildStamp.bin")
+                    cacheDir.listFiles()?.filter { it.name.startsWith("pinyin-index-") && it != cache }
+                        ?.forEach { it.delete() }
                     val loaded = runCatching {
                         cache.inputStream().use { PinyinIndex.readCompiled(it) }
                     }.getOrElse {

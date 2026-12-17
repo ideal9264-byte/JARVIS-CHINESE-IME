@@ -117,4 +117,25 @@ class PinyinComposerTest {
         assertTrue("鑫" in index.find("xin"))
         assertTrue("中" in index.find("zhong"))
     }
+
+    @Test fun rapidPrefixAndDeletionSequenceKeepsCorrectCandidates() {
+        val dict = mapOf("n" to listOf("你"), "ni" to listOf("你"),
+            "nh" to listOf("你好"), "nihao" to listOf("你好"),
+            "hao" to listOf("好"), "shijie" to listOf("世界"))
+        val composer = PinyinComposer(dict)
+        repeat(40) {
+            var typed = ""
+            for (letter in "nihaoshijie") {
+                typed += letter
+                val result = composer.choices(typed)
+                assertTrue(result.all { it.consumed in 1..typed.length })
+            }
+            assertEquals("你好世界", composer.choices(typed).first().text)
+            while (typed.length > 2) {
+                typed = typed.dropLast(1)
+                assertTrue(composer.choices(typed).all { it.consumed <= typed.length })
+            }
+            assertEquals("你", composer.choices(typed).first().text)
+        }
+    }
 }

@@ -1,30 +1,36 @@
 package com.jarvis.ime
 
-import android.inputmethodservice.InputMethodService
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.Build
 import android.graphics.Color
 import android.graphics.Typeface
+import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.util.concurrent.Executors
 
 class JarvisImeService : InputMethodService() {
     private var composing = ""
-    private lateinit var candidate: TextView\n    private lateinit var candidateRow: LinearLayout\n    private lateinit var lexicon: LocalLexicon\n    private val lexiconWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private lateinit var candidate: TextView
+    private lateinit var candidateRow: LinearLayout
+    private lateinit var lexicon: LocalLexicon
+    private val lexiconWorker = Executors.newSingleThreadExecutor()
     private var receiverRegistered = false
+
     private val voiceReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val spoken = intent?.getStringExtra(VoiceInputActivity.EXTRA_TEXT) ?: return
             currentInputConnection?.commitText(spoken, 1)
             composing = ""
-            if (::candidate.isInitialized) candidate.text = "JARVIS · 中文"
+            showDefaultCandidates()
         }
     }
 
@@ -39,15 +45,24 @@ class JarvisImeService : InputMethodService() {
             }
             receiverRegistered = true
         }
+
+        lexicon = LocalLexicon(this)
+        lexiconWorker.execute {
+            runCatching { lexicon.importBundledDictionary() }
+        }
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(4, 6, 4, 8)
             setBackgroundColor(Color.rgb(238, 240, 246))
         }
 
-        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val top = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         candidate = TextView(this).apply {
-            text = "JARVIS  ·  中文"
+            text = "JARVIS · 中文"
             textSize = 15f
             setTextColor(Color.DKGRAY)
             gravity = Gravity.CENTER_VERTICAL
@@ -58,13 +73,27 @@ class JarvisImeService : InputMethodService() {
         top.addView(key("AI") { launchVoiceInfo() }, LinearLayout.LayoutParams(0, 42, 1f))
         root.addView(top)
 
+        val candidateScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        candidateRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        candidateScroll.addView(candidateRow)
+        root.addView(candidateScroll, LinearLayout.LayoutParams(-1, 42))
+        showDefaultCandidates()
+
         val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")
         rows.forEachIndexed { index, letters ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
             }
-            if (index == 2) row.addView(key("?123") {}, LinearLayout.LayoutParams(0, 48, 1.2f))
+            if (index == 2) {
+                row.addView(key("?123") { commitText("123") },
+                    LinearLayout.LayoutParams(0, 48, 1.2f))
+            }
             letters.forEach { ch ->
                 row.addView(key(ch.toString()) { typeCharacter(ch) },
                     LinearLayout.LayoutParams(0, 48, 1f).apply {
@@ -72,7 +101,8 @@ class JarvisImeService : InputMethodService() {
                     })
             }
             if (index == 2) {
-                row.addView(key("⌫") { deleteCharacter() }, LinearLayout.LayoutParams(0, 48, 1.2f))
+                row.addView(key("⌫") { deleteCharacter() },
+                    LinearLayout.LayoutParams(0, 48, 1.2f))
             }
             root.addView(row)
         }
@@ -81,14 +111,23 @@ class JarvisImeService : InputMethodService() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        bottom.addView(key("中/英") { composing = ""; candidate.text = "JARVIS · 中文/英文" },
-            LinearLayout.LayoutParams(0, 48, 1.1f))
-        bottom.addView(key("，") { commitText("，") }, LinearLayout.LayoutParams(0, 48, 0.8f))
-        bottom.addView(key("空格") { currentInputConnection?.commitText(" ", 1) },
+        bottom.addView(key("中/英") {
+            composing = ""
+            currentInputConnection?.finishComposingText()
+            showDefaultCandidates()
+        }, LinearLayout.LayoutParams(0, 48, 1.1f))
+        bottom.addView(key("，") { commitText("，") },
+            LinearLayout.LayoutParams(0, 48, 0.8f))
+        bottom.addView(key("空格") { commitText(" ") },
             LinearLayout.LayoutParams(0, 48, 2.2f))
-        bottom.addView(key("回车") { currentInputConnection?.sendKeyEvent(
-            android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER)
-        ) }, LinearLayout.LayoutParams(0, 48, 1.1f))
+        bottom.addView(key("回车") {
+            currentInputConnection?.sendKeyEvent(
+                android.view.KeyEvent(
+                    android.view.KeyEvent.ACTION_DOWN,
+                    android.view.KeyEvent.KEYCODE_ENTER
+                )
+            )
+        }, LinearLayout.LayoutParams(0, 48, 1.1f))
         root.addView(bottom)
         return root
     }
@@ -108,16 +147,58 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun typeCharacter(ch: Char) {
+        if (!ch.isLetter()) return
         composing += ch
         candidate.text = composing
         currentInputConnection?.setComposingText(composing, 1)
+        refreshCandidates()
+    }
+
+    private fun refreshCandidates() {
+        if (composing.isBlank() || !::candidateRow.isInitialized) {
+            showDefaultCandidates()
+            return
+        }
+        val query = composing
+        lexiconWorker.execute {
+            val results = runCatching { lexicon.search(query, 8) }.getOrDefault(emptyList())
+            runOnUiThread {
+                if (query != composing || !::candidateRow.isInitialized) return@runOnUiThread
+                candidateRow.removeAllViews()
+                candidateRow.addView(candidateChip(query) { commitText(query) })
+                results.forEach { item ->
+                    candidateRow.addView(candidateChip(item.word) { commitText(item.word) })
+                }
+            }
+        }
+    }
+
+    private fun candidateChip(value: String, action: () -> Unit) = Button(this).apply {
+        text = value
+        textSize = 15f
+        isAllCaps = false
+        setTextColor(Color.rgb(35, 39, 54))
+        setBackgroundColor(Color.TRANSPARENT)
+        setOnClickListener { action() }
+        minimumHeight = 0
+        minHeight = 0
+        setPadding(14, 0, 14, 0)
+    }
+
+    private fun showDefaultCandidates() {
+        if (!::candidateRow.isInitialized) return
+        candidate.text = "JARVIS · 中文"
+        candidateRow.removeAllViews()
+        listOf("你好", "谢谢", "好的", "再见").forEach { word ->
+            candidateRow.addView(candidateChip(word) { commitText(word) })
+        }
     }
 
     private fun deleteCharacter() {
         if (composing.isNotEmpty()) {
             composing = composing.dropLast(1)
             currentInputConnection?.setComposingText(composing, 1)
-            candidate.text = composing.ifEmpty { "JARVIS · 中文" }\n            refreshCandidates()
+            if (composing.isEmpty()) showDefaultCandidates() else refreshCandidates()
         } else {
             currentInputConnection?.deleteSurroundingText(1, 0)
         }
@@ -126,13 +207,27 @@ class JarvisImeService : InputMethodService() {
     private fun commitText(value: String) {
         currentInputConnection?.commitText(value, 1)
         composing = ""
-        candidate.text = "JARVIS · 中文"
+        currentInputConnection?.finishComposingText()
+        showDefaultCandidates()
     }
 
     private fun launchVoiceInput() {
-        val intent = android.content.Intent(this, VoiceInputActivity::class.java)
-            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        startActivity(intent)
+        startActivity(
+            Intent(this, VoiceInputActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    private fun launchVoiceInfo() {
+        startActivity(
+            Intent(this, VoiceInfoActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }
+
+    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
+        super.onStartInput(attribute, restarting)
+        composing = ""
     }
 
     override fun onDestroy() {
@@ -140,11 +235,8 @@ class JarvisImeService : InputMethodService() {
             unregisterReceiver(voiceReceiver)
             receiverRegistered = false
         }
+        if (::lexicon.isInitialized) lexicon.close()
+        lexiconWorker.shutdown()
         super.onDestroy()
-    }
-
-    override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
-        super.onStartInput(attribute, restarting)
-        composing = ""
     }
 }

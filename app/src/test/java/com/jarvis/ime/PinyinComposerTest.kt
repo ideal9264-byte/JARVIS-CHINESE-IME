@@ -39,6 +39,20 @@ class PinyinComposerTest {
         assertTrue("中" in index.find("zhong"))
     }
 
+    @Test fun longInitialsAndMixedPinyinUseRealPhrase() {
+        val index = PinyinIndex.load(StringReader(
+            "连续打中文: lián xù dǎ zhōng wén\n明天一起玩: míng tiān yì qǐ wán\n你在干什么: nǐ zài gàn shén me\n"
+        ))
+        val composer = PinyinComposer(index::find, index::findExact, index::weight, true)
+        for (query in listOf("lxdzw", "lianxudzw", "lxdzhongwen", "lianxudazhongwen")) {
+            val choice = composer.choices(query).first()
+            assertEquals("连续打中文", choice.text)
+            assertEquals(query.length, choice.consumed)
+        }
+        assertEquals("明天一起玩", composer.choices("mtyqw").first().text)
+        assertEquals("你在干什么", composer.choices("nzgsm").first().text)
+    }
+
     @Test fun packagedDataContainsRealWordsAndCharacters() {
         fun asset(name: String): File = listOf(
             File("src/main/assets", name), File("app/src/main/assets", name)

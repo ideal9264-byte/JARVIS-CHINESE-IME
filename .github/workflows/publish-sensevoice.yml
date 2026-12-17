@@ -1,0 +1,60 @@
+name: Publish SenseVoice model parts
+on:
+  push:
+    paths:
+      - '.github/workflows/publish-sensevoice.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch upstream quantized model
+        run: |
+          curl -fL --retry 3 -o model.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2
+          mkdir extracted
+          tar -xjf model.tar.bz2 -C extracted --no-same-owner
+      - name: Prepare verified parts
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          out = Path("parts")
+          out.mkdir()
+          manifest = []
+          total = 0
+          for name in ("model.int8.onnx", "tokens.txt"):
+              src, = Path("extracted").rglob(name)
+              size = src.stat().st_size
+              total += size
+              digest = hashlib.sha256()
+              rows = []
+              with src.open("rb") as f:
+                  i = 0
+                  while block := f.read(8 * 1024 * 1024):
+                      part = f"{name}.part-{i:03d}"
+                      (out / part).write_bytes(block)
+                      digest.update(block)
+                      rows.append(f"PART {part} {len(block)} {hashlib.sha256(block).hexdigest()}")
+                      i += 1
+              manifest.append(f"FILE {name} {size} {digest.hexdigest()}")
+              manifest.extend(rows)
+          assert 200_000_000 <= total <= 300_000_000
+          (out / "manifest.txt").write_text("\n".join(manifest) + "\n")
+          print(f"Model bytes: {total}")
+          PY
+      - name: Publish model
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          curl -fL --retry 3 -o parts/LICENSE.txt https://raw.githubusercontent.com/FunAudioLLM/SenseVoice/main/LICENSE
+          if gh release view sensevoice-yue-v1 >/dev/null 2>&1; then
+            echo "Release already exists; not overwriting"
+            exit 1
+          fi
+          gh release create sensevoice-yue-v1 --draft --target main --title "SenseVoice offline multilingual model v1" --notes "Source: https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models ; original model: https://github.com/FunAudioLLM/SenseVoice . Quantized model split into checked 8 MiB parts."
+          gh release upload sensevoice-yue-v1 parts/*
+          gh release edit sensevoice-yue-v1 --draft=false --latest=false

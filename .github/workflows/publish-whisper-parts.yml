@@ -1,0 +1,68 @@
+name: Publish verified Whisper model parts
+on:
+  push:
+    paths:
+      - '.github/workflows/publish-whisper-parts.yml'
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: JARVIS-Chinese-IME-debug
+          run-id: 50087439774
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: dist
+      - name: Extract and split model from successful 2.0 build
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile, hashlib
+          apk = Path("dist/app-debug.apk")
+          assert apk.stat().st_size == 399341842
+          out = Path("parts")
+          out.mkdir()
+          manifest = []
+          total = 0
+          with zipfile.ZipFile(apk) as z:
+              for name in ("small-encoder.int8.onnx", "small-decoder.int8.onnx", "small-tokens.txt"):
+                  info = z.getinfo("assets/whisper-small/" + name)
+                  total += info.file_size
+                  h = hashlib.sha256()
+                  rows = []
+                  with z.open(info) as stream:
+                      i = 0
+                      while True:
+                          block = stream.read(8 * 1024 * 1024)
+                          if not block:
+                              break
+                          part = f"{name}.part-{i:03d}"
+                          (out / part).write_bytes(block)
+                          h.update(block)
+                          rows.append(f"PART {part} {len(block)} {hashlib.sha256(block).hexdigest()}")
+                          i += 1
+                  manifest.append(f"FILE {name} {info.file_size} {h.hexdigest()}")
+                  manifest.extend(rows)
+              for name in ("LICENSE-Whisper.txt", "LICENSE-Sherpa.txt"):
+                  (out / name).write_bytes(z.read("assets/whisper-small/" + name))
+          assert 350_000_000 <= total <= 500_000_000
+          (out / "manifest.txt").write_text("\n".join(manifest) + "\n")
+          print(f"Model: {total} bytes, {len(manifest)} manifest entries")
+          PY
+      - name: Publish immutable model assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          if gh release view whisper-small-v1 >/dev/null 2>&1; then
+            echo "Model release already exists; refusing to overwrite"
+            exit 1
+          fi
+          gh release create whisper-small-v1 --draft --target 714b73eb9f9d7992293722e29d3d9c8f4c4ea4 --title "Whisper offline model v1" --notes "Quantized Whisper files extracted from build 82. SHA-256 manifest and 8 MiB parts for resumable downloads."
+          gh release upload whisper-small-v1 parts/*
+          gh release edit whisper-small-v1 --draft=false --latest=false

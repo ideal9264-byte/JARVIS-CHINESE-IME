@@ -89,7 +89,7 @@ class JarvisImeService : InputMethodService() {
             gravity = Gravity.CENTER_VERTICAL
         }
         candidateScroll.addView(candidateRow)
-        root.addView(candidateScroll, LinearLayout.LayoutParams(-1, dp(42)))
+        // Candidate strip intentionally hidden per user request; keep local candidate lookup for Space commit.
         showDefaultCandidates()
 
         val rows = listOf("qwertyuiop", "asdfghjkl", "zxcvbnm")

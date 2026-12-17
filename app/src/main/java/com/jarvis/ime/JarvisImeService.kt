@@ -221,7 +221,22 @@ class JarvisImeService : InputMethodService() {
     private val recentSymbols = ArrayList<String>()
     private var directInput = false
     @Volatile private var index: PinyinIndex? = null
-    private var importedWords: Map<String, List<String>> = emptyMap()
+    @Volatile private var importedWords: Map<String, List<String>> = emptyMap()
+    private var importRefreshInFlight = false
+    private fun refreshImportedWords() {
+        if (!::lexicon.isInitialized || importRefreshInFlight || worker.isShutdown) return
+        importRefreshInFlight = true
+        worker.execute {
+            val snapshot = runCatching { lexicon.userEntries() }.getOrNull()
+            main.post {
+                importRefreshInFlight = false
+                if (snapshot != null) {
+                    importedWords = snapshot
+                    if (composing.isNotEmpty()) refreshCandidates()
+                }
+            }
+        }
+    }
     private lateinit var toolbar: LinearLayout
     private lateinit var candidatePanel: LinearLayout
     private var shifted = false
@@ -1341,7 +1356,7 @@ class JarvisImeService : InputMethodService() {
     private fun handleSpace() {
         if (composing.isNotEmpty()) {
             val choice = immediateChoices(composing).firstOrNull { it.text != composing }
-            if (choice != null) commitChoice(choice) else if (index != null) commitText(composing)
+            if (choice != null) commitChoice(choice) else if (candidateQuery == composing && index != null) commitText(composing)
         } else {
             currentInputConnection?.commitText(" ", 1)
         }
@@ -1356,14 +1371,25 @@ class JarvisImeService : InputMethodService() {
     private fun immediateChoices(query: String): List<PinyinComposer.Choice> {
         if (candidateQuery == query) return currentCandidates
         val dict = index
-        val words = if (query.all { it in '2'..'9' }) dict?.findDigits(query).orEmpty()
-        else basicWords[query].orEmpty() + dict?.find(query).orEmpty()
-        return words.distinct().take(24).map { PinyinComposer.Choice(it, query.length) }
+        fun direct(key: String): List<String> = if (key.all { it in '2'..'9' }) dict?.findDigits(key).orEmpty()
+            else importedWords[key].orEmpty() + basicWords[key].orEmpty() + dict?.find(key).orEmpty()
+        val words = direct(query)
+        if (words.isNotEmpty()) return words.asSequence().distinct().take(24)
+            .map { PinyinComposer.Choice(it, query.length) }.toList()
+        // If the full sentence is not ready, preserve unconsumed letters instead of
+        // committing the whole raw pinyin merely because the decoder is still busy.
+        for (end in minOf(query.length - 1, 24) downTo 1) {
+            val prefix = direct(query.substring(0, end))
+            if (prefix.isNotEmpty()) return prefix.asSequence().distinct().take(8)
+                .map { PinyinComposer.Choice(it, end) }.toList()
+        }
+        return emptyList()
     }
     private fun getChoices(query: String, imported: Map<String, List<String>> = emptyMap(), correction: Boolean = false): List<PinyinComposer.Choice> {
         val dictionary = index
-        fun prioritize(words: List<String>): List<String> = if (!learnEnabled) words.distinct() else
-            words.distinct().sortedByDescending { word -> synchronized(learning) { learning[word] ?: 0 } }
+        val learned = if (learnEnabled) synchronized(learning) { HashMap(learning) } else emptyMap()
+        fun prioritize(words: List<String>): List<String> = if (learned.isEmpty()) words.distinct() else
+            words.distinct().sortedByDescending { word -> learned[word] ?: 0 }
         if (query.all { it in '2'..'9' }) {
             val local = basicWords.entries.filter { PinyinIndex.toDigits(it.key) == query }.flatMap { it.value }
             return prioritize(local + dictionary?.findDigits(query).orEmpty()).take(40).map { PinyinComposer.Choice(it, query.length) } + PinyinComposer.Choice(query, query.length)
@@ -1371,8 +1397,8 @@ class JarvisImeService : InputMethodService() {
         return PinyinComposer(
             lookup = { key -> prioritize(basicWords[key].orEmpty() + imported[key].orEmpty() + dictionary?.find(key).orEmpty()) },
             exactLookup = { key -> prioritize(basicWords[key].orEmpty().filter { key.length > 1 || key in listOf("a","o","e") } + imported[key].orEmpty() + dictionary?.findExact(key).orEmpty()) },
-            frequency = { word -> (dictionary?.weight(word) ?: 0) + synchronized(learning) { (learning[word] ?: 0).coerceAtMost(30) } },
-            enableCorrection = correction && superSuggest
+            frequency = { word -> (dictionary?.weight(word) ?: 0) + (learned[word] ?: 0).coerceAtMost(30) },
+            enableCorrection = correction
         ).choices(query, if (superSuggest) 96 else 64)
     }
 
@@ -1397,9 +1423,7 @@ class JarvisImeService : InputMethodService() {
             if (decoder.isShutdown) return@Runnable
             candidateFuture = decoder.submit(Runnable decode@ {
                 if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
-                val imported = if (::lexicon.isInitialized && query.all { it in 'a'..'z' }) runCatching {
-                    lexicon.lookupExactKeys(PinyinComposer.lookupKeys(query))
-                }.getOrDefault(emptyMap()) else emptyMap()
+                val imported = importedWords
                 if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
                 val choices = getChoices(query, imported, correction = true)
                 if (ticket != generation) return@decode
@@ -1411,7 +1435,7 @@ class JarvisImeService : InputMethodService() {
             })
         }
         lookupTimer = scheduled
-        main.postDelayed(scheduled, 20L)
+        main.postDelayed(scheduled, 12L)
     }
 
     private fun showCandidates(choices: List<PinyinComposer.Choice>, raw: String) {
@@ -1433,11 +1457,15 @@ class JarvisImeService : InputMethodService() {
             label.visibility = View.VISIBLE
             label.isEnabled = true
             label.tag = choice
-            label.text = if (choice.text == raw) "原拼音" else convert(choice.text)
-            label.textSize = if (choice.text == raw) 12f else 17f
-            label.setTextColor(if (i == 0 && choice.text != raw) Color.rgb(44, 102, 198)
-                else Color.rgb(33, 38, 45))
-            label.background = if (i == 0 && choice.text != raw) keyBackground(Color.WHITE, 6) else null
+            val display = if (choice.text == raw) "原拼音" else convert(choice.text)
+            if (label.text.toString() != display) label.text = display
+            val size = if (choice.text == raw) 12f else 17f
+            if (label.textSize != size * resources.displayMetrics.scaledDensity) label.textSize = size
+            val selected = i == 0 && choice.text != raw
+            val color = if (selected) Color.rgb(44, 102, 198) else Color.rgb(33, 38, 45)
+            if (label.currentTextColor != color) label.setTextColor(color)
+            if (selected && label.background == null) label.background = keyBackground(Color.WHITE, 6)
+            else if (!selected && label.background != null) label.background = null
         }
         for (i in visible.size until candidateRow.childCount) {
             candidateRow.getChildAt(i).visibility = View.GONE
@@ -1581,7 +1609,6 @@ class JarvisImeService : InputMethodService() {
         strokeGeneration++
         panel = 0
         shifted = false
-        importedWords = emptyMap()
         val type = attribute?.inputType ?: InputType.TYPE_NULL
         val klass = type and InputType.TYPE_MASK_CLASS
         val variation = type and InputType.TYPE_MASK_VARIATION
@@ -1597,6 +1624,7 @@ class JarvisImeService : InputMethodService() {
         clearCandidates()
         renderKeyboard()
         startClipboardWatch()
+        refreshImportedWords()
         // Voice results are scoped to the visible editor; no delayed insertion.
     }
 

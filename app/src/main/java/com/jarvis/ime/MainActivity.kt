@@ -37,7 +37,7 @@ class MainActivity : Activity() {
             (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
                 .showInputMethodPicker()
         })
-        root.addView(actionButton("语音与 AI 功能说明") {
+        root.addView(actionButton("词库管理 / 导入词库") {\n            startActivity(Intent(this, LexiconActivity::class.java))\n        })\n        root.addView(actionButton("语音与 AI 功能说明") {
             startActivity(Intent(this, VoiceInfoActivity::class.java))
         })
         root.addView(TextView(this).apply {

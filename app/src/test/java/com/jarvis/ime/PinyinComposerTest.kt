@@ -104,6 +104,17 @@ class PinyinComposerTest {
         assertEquals("你好", composer.choices("nihao").first().text)
     }
 
+    @Test fun interruptedDecodeDoesNotPublishStaleCandidates() {
+        val composer = PinyinComposer(mapOf("nihao" to listOf("你好")))
+        try {
+            Thread.currentThread().interrupt()
+            assertTrue(composer.choices("nihaoshijie").isEmpty())
+        } finally {
+            Thread.interrupted()
+        }
+        assertEquals("你好", composer.choices("nihao").first().text)
+    }
+
     @Test fun packagedDataContainsRealWordsAndCharacters() {
         fun asset(name: String): File = listOf(
             File("src/main/assets", name), File("app/src/main/assets", name)

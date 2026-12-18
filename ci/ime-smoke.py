@@ -1,0 +1,107 @@
+"""Tap the visible keyboard on a disposable AVD. No direct text injection."""
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+out = Path("build/ime-smoke")
+
+def adb(*args):
+    return subprocess.check_output(["adb", *map(str, args)], timeout=30)
+
+def sh(*args):
+    return adb("shell", *args).decode().strip()
+
+assert os.getenv("GITHUB_ACTIONS") == "true" and sh("getprop", "ro.kernel.qemu") == "1"
+
+def shot(name):
+    (out / (name + ".png")).write_bytes(adb("exec-out", "screencap", "-p"))
+
+def field():
+    sh("uiautomator", "dump", "/sdcard/ime-smoke.xml")
+    tree = ET.fromstring(adb("exec-out", "cat", "/sdcard/ime-smoke.xml"))
+    return next(node for node in tree.iter("node")
+                if node.get("package") == "com.jarvis.ime.preview"
+                and node.get("class") == "android.widget.EditText")
+
+def tap(x, y):
+    sh("input", "tap", round(x), round(y))
+
+shot("setup")
+left, top, right, bottom = map(int, re.findall(r"\d+", field().get("bounds")))
+tap((left + right) / 2, (top + bottom) / 2)
+time.sleep(2)
+shot("letters")
+raw = adb("exec-out", "screencap")
+w, h, fmt = struct.unpack_from("<III", raw)
+assert w == 1080 and fmt in (1, 2), (w, h, fmt)
+offset = len(raw) - w * h * 4
+assert offset in (12, 16), offset
+density = 420 / 160
+step = int(55 * density)
+inset = int(4 * density)
+
+def x_at(fraction):
+    return round(inset + fraction * (w - 2 * inset))
+
+def white(x, y):
+    pos = offset + (y * w + x) * 4
+    return min(raw[pos:pos + 3]) > 246
+
+# Find the top row by matching the ten white keycaps and nine gaps. This
+# works with either gesture or three-button navigation and different insets.
+def row_score(y):
+    caps = sum(white(x_at((i + .5) / 10), y) for i in range(10))
+    gaps = sum(not white(x_at(i / 10), y) for i in range(1, 10))
+    return caps + gaps
+
+lines = [y for y in range(h - step * 7, h - 3 * step) if row_score(y) >= 18]
+assert lines, "No visible QWERTY keyboard"
+first = lines[0] + round(23 * density)
+print("IME measured first row", first, "row step", step, flush=True)
+
+def press(pos, row):
+    tap(x_at(pos), first + row * step)
+
+def letter(c):
+    for row, labels in enumerate(["qwertyuiop", "asdfghjkl", "zxcvbnm"]):
+        if c not in labels:
+            continue
+        i = labels.index(c) + .5
+        if row == 1:
+            pad = int(15 * density)
+            tap(inset + pad + (w - 2 * inset - 2 * pad) * i / 9, first + step)
+        else:
+            press(i / 10 if row == 0 else (i + 1.4) / 9.8, row)
+        return
+
+for c in "nihao":
+    letter(c)
+time.sleep(.4)
+shot("candidates")
+press(.49, 3)
+time.sleep(.2)
+press(.77, 3)
+letter("a")
+letter("b")
+press(.08, 3)
+time.sleep(.25)
+shot("numbers")
+press(.05, 0)
+press(.15, 0)
+press(.08, 3)
+press(.77, 3)
+for c in "zhongguo":
+    letter(c)
+press(.49, 3)
+time.sleep(.6)
+shot("result")
+sh("input", "keyevent", "BACK")
+time.sleep(.5)
+actual = field().get("text")
+assert actual == "你好ab12中国", repr(actual)
+assert "Offline dictionary load failed" not in sh("logcat", "-d", "-s", "JarvisIME")
+print("Installed APK, selected IME and typed:", actual)

@@ -20,7 +20,7 @@ class VoiceInfoActivity : Activity() {
         })
         root.addView(TextView(this).apply {
             textSize = 16f
-            text = "\n普通语音输入：Whisper 小型多语言模型，需首次单独下载。下载后在键盘工具栏直接录音，结束后本地识别并输入。\n\n模型分片校验、支持暂停继续，更新输入法无需重复下载。\n\n隐私：语音不上传，录音仅在明确操作期间进行。\n\nAI 直接对话尚未接入。"
+            text = "\n首次使用请下载 SenseVoice 普通话与粤语模型。长按空格开始听写，点“结束”后在本机识别并输入。\n\n下载支持暂停和续传。预览版与旧版的模型及词库分开保存。\n\n录音只在你主动开始听写时进行。语音在本机处理，密码框中停用听写。\n\nAI 直接对话尚未接入。"
         })
         setContentView(root)
     }

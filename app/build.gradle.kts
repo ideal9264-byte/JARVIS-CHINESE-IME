@@ -14,12 +14,21 @@ android {
 
     defaultConfig {
         applicationId = "com.jarvis.ime"
+        manifestPlaceholders["imeName"] = "JARVIS 中文输入法"
         minSdk = 26
         targetSdk = 35
         versionCode = 14
         versionName = "2.3.1-dev"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
+
+    // CI debug signatures rotate. Keep the preview separate from the user's
+    // previous keyboard and data, and never weaken the install signature check.
+    buildTypes.getByName("debug") {
+        applicationIdSuffix = ".preview"
+        manifestPlaceholders["imeName"] = "JARVIS 输入法预览版"
+    }
+    packaging.jniLibs.useLegacyPackaging = true
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -143,14 +152,21 @@ val prepareWhisperRuntime by tasks.registering {
 }
 
 // Model files are delivered separately and saved in private app storage.
-android.sourceSets.getByName("main").assets.exclude("whisper-small/**")
 tasks.named("preBuild").configure { dependsOn(prepareWhisperRuntime) }
 
 // Ship a read-only, directly mappable index. Keep the original phrase data
 // for the dictionary management activity, plus all upstream notices.
-android.sourceSets.getByName("main").assets.apply {
-    srcDir(layout.buildDirectory.dir("generated/imeAssets"))
-    exclude("character_pinyin.txt", "word_frequency.txt")
+val prepareImeAssets by tasks.registering(Sync::class) {
+    dependsOn(downloadPhrasePinyinDictionary, downloadCharacterPinyinDictionary,
+        downloadFrequencyDictionary, downloadStrokeDictionary)
+    from("src/main/assets") {
+        exclude("character_pinyin.txt", "word_frequency.txt", "whisper-small/**")
+    }
+    into(layout.buildDirectory.dir("generated/imeNotices"))
 }
+android.sourceSets.getByName("main").assets.setSrcDirs(listOf(
+    layout.buildDirectory.dir("generated/imeAssets"),
+    layout.buildDirectory.dir("generated/imeNotices")
+))
 android.androidResources.noCompress += "jidx"
-tasks.named("preBuild").configure { dependsOn(":dictionary:packPinyin") }
+tasks.named("preBuild").configure { dependsOn(":dictionary:packPinyin", prepareImeAssets) }

@@ -3,8 +3,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:allowBackup="false"
+        android:icon="@drawable/ic_jarvis"
         android:usesCleartextTraffic="false"
-        android:label="JARVIS 中文输入法"
+        android:label="${imeName}"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".VoiceModelActivity" android:exported="false" />
         <activity android:name=".VoiceInputActivity" android:exported="false" />
@@ -12,6 +13,7 @@
         <activity android:name=".VoiceInfoActivity" android:exported="false" />
         <activity
             android:name=".MainActivity"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -20,7 +22,7 @@
         </activity>
         <service
             android:name=".JarvisImeService"
-            android:label="JARVIS 中文输入法"
+            android:label="${imeName}"
             android:permission="android.permission.BIND_INPUT_METHOD"
             android:exported="true">
             <intent-filter>

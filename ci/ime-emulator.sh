@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Run only on a fresh, disposable CI worker. Never change a physical device.
+set -euo pipefail
+: "${GITHUB_ACTIONS:?This smoke test requires a disposable Actions runner}"
+apk=app/build/outputs/apk/debug/app-debug.apk
+tools=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)
+"$tools/apksigner" verify --verbose "$apk"
+"$tools/aapt" dump badging "$apk" | head -n 1 || true
+test "$(stat -c %s "$apk")" -lt 50000000
+mkdir -p build/ime-smoke
+if [ ! -w /dev/kvm ]; then
+  sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+fi
+image="system-images;android-35;google_apis;x86_64"
+sdkmanager --install "emulator" "$image" > /tmp/sdk-install.log
+echo no | avdmanager create avd -n ime_ci --device pixel_6 --package "$image" --force
+export ANDROID_SERIAL=emulator-5554
+adb start-server
+"$ANDROID_HOME/emulator/emulator" -avd ime_ci -port 5554 -no-window -no-audio -no-snapshot \
+  -no-boot-anim -gpu swiftshader_indirect -accel on -cores 2 -memory 3072 >/tmp/ime-avd.log 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true' EXIT
+for n in $(seq 1 100); do
+  if ! kill -0 "$pid"; then tail -60 /tmp/ime-avd.log; exit 1; fi
+  if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
+  sleep 2
+done
+test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+adb shell getprop ro.product.cpu.abilist
+adb install -r "$apk"
+adb shell input keyevent 82
+adb shell wm size 1080x2340
+adb shell wm density 420
+adb shell settings put secure show_ime_with_hard_keyboard 1
+ime=com.jarvis.ime.preview/com.jarvis.ime.JarvisImeService
+adb shell ime enable "$ime"
+adb shell ime set "$ime"
+adb shell am start -W -n com.jarvis.ime.preview/com.jarvis.ime.MainActivity
+sleep 2
+python3 ci/ime-smoke.py || {
+  adb exec-out screencap -p >build/ime-smoke/failure.png
+  adb logcat -d -b crash | tail -100
+  adb logcat -d -s JarvisIME | tail -50
+  exit 1
+}

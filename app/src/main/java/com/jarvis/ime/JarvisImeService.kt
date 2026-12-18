@@ -308,6 +308,8 @@ class JarvisImeService : InputMethodService() {
         "ni" to listOf("你", "尼", "呢"),
         "hao" to listOf("好", "号", "浩"),
         "nihao" to listOf("你好"),
+        "xian" to listOf("先", "现", "线", "县", "险", "西安"),
+        "xi" to listOf("西", "系", "喜", "习", "洗"),
         "wo" to listOf("我", "握", "窝"),
         "women" to listOf("我们"),
         "men" to listOf("们", "门"),
@@ -1450,7 +1452,7 @@ class JarvisImeService : InputMethodService() {
         header("五笔画输入", 7)
         prepareStrokePanel()
         listOf(listOf("一 横" to 'h', "丨 竖" to 's', "丿 撇" to 'p'),
-            listOf("丶 点" to 'n', "𠃍 折" to 'z')).forEach { entries ->
+            listOf("丶 点" to 'n', "折" to 'z')).forEach { entries ->
             val row = makeRow()
             entries.forEach { (label, code) ->
                 addKey(row, label) {
@@ -1484,7 +1486,7 @@ class JarvisImeService : InputMethodService() {
             query.isEmpty() && panel == 14 -> "手写找字 · 横、竖、撇、点、折"
             query.isEmpty() -> "按笔顺输入横、竖、撇、点、折"
             else -> query.map { when (it) {
-                'h' -> "一"; 's' -> "丨"; 'p' -> "丿"; 'n' -> "丶"; else -> "𠃍"
+                'h' -> "一"; 's' -> "丨"; 'p' -> "丿"; 'n' -> "丶"; else -> "折"
             } }.joinToString(" ")
         }
         strokeChoices.visibility = View.INVISIBLE
@@ -1494,10 +1496,16 @@ class JarvisImeService : InputMethodService() {
             strokeLabel.append("  ·  词库加载中")
             return
         }
+        val font = android.graphics.Paint(strokeLabel.paint)
         strokeSearch = strokeWorker.submit(Runnable search@ {
             if (ticket != strokeGeneration) return@search
             val dictionary = index
-            val candidates = dict.find(query) { dictionary?.weight(it) ?: 0 }
+            val ranked = dict.find(query) { dictionary?.weight(it) ?: 0 }
+            // The stroke corpus also contains supplementary ideographs from
+            // historical scripts. Do not occupy the strip with missing glyphs.
+            val candidates = ranked.filter { word ->
+                word.length == 1 && word[0] in '\u4e00'..'\u9fff' || font.hasGlyph(word)
+            }
             if (ticket != strokeGeneration) return@search
             main.post {
                 if (ticket != strokeGeneration || strokeCode != query || (panel != 13 && panel != 14)) return@post

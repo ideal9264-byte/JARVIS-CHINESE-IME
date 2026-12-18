@@ -232,4 +232,15 @@ class PinyinComposerTest {
             assertEquals("你", composer.choices(typed).first().text)
         }
     }
+
+    @Test fun exactPhraseDoesNotGrowInventedSuffixesOrHidePrefixChoices() {
+        val index = packedIndex()
+        val composer = PinyinComposer(index::find, index::findExact, index::weight, true)
+        val words = composer.choices("nihao")
+        assertEquals(PinyinComposer.Choice("你好", 5), words.first())
+        assertTrue(PinyinComposer.Choice("你", 2) in words)
+        assertTrue(words.none { it.text.startsWith("你好") && it.text != "你好" })
+        assertEquals("nihao", words.last().text)
+        assertEquals(words.size, words.distinctBy { it.text }.size)
+    }
 }

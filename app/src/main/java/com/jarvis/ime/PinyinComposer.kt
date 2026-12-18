@@ -339,9 +339,32 @@ class PinyinComposer(
             return result
         }
 
-        val full = exact(key).map { Choice(it, key.length) }
-        val fullChoices = full.toHashSet()
+        if (Thread.currentThread().isInterrupted) return emptyList()
+        val full = exact(key)
         val direct = all(key).map { Choice(it, key.length) }
+        if (full.isNotEmpty()) {
+            // A known reading already has a ranked list. Generating extra
+            // sentences from overlapping abbreviations can produce spurious
+            // suffixes (e.g. nihao -> 你好奥) and hide useful prefix choices.
+            val result = LinkedHashMap<String, Choice>()
+            val limit = (count - 1).coerceAtLeast(0)
+            fun offer(word: String, length: Int) {
+                if (result.size < limit && word != key && word !in result)
+                    result[word] = Choice(word, length)
+            }
+            full.take(6).forEach { offer(it, key.length) }
+            for (end in minOf(key.length - 1, 20) downTo 1) {
+                if (end == 1 && key[0] !in "aoe") continue
+                val prefix = exact(key.substring(0, end))
+                if (prefix.isEmpty()) continue
+                prefix.take(6).forEach { offer(it, end) }
+                break
+            }
+            direct.asSequence().filter { it.text !in full }.take(6).forEach { offer(it.text, it.consumed) }
+            full.forEach { offer(it, key.length) }
+            direct.forEach { offer(it.text, it.consumed) }
+            return result.values.toList() + Choice(key, key.length)
+        }
         val paths = resolve(0)
         if (Thread.currentThread().isInterrupted) return emptyList()
         val complete = paths.filter { it.consumed == key.length && it.abbreviated <= 1 }
@@ -354,7 +377,7 @@ class PinyinComposer(
             words.take(4).forEach { prefix += Choice(it, end) }
         }
 
-        val corrections = if (enableCorrection && full.isEmpty() &&
+        val corrections = if (enableCorrection &&
             key.length in 3..18 && key.any { it in "aeiouv" } &&
             paths.none { it.consumed == key.length && it.abbreviated == 0 }) {
             corrections(key, ::exact)
@@ -362,23 +385,17 @@ class PinyinComposer(
 
         // If an entire sentence is not a dictionary entry, recover a single
         // misspelled segment between valid full-pinyin words.
-        val repaired = if (enableCorrection && full.isEmpty() && corrections.isEmpty() &&
+        val repaired = if (enableCorrection && corrections.isEmpty() &&
             key.length in 8..32 && key.any { it in "aeiouv" } &&
             paths.none { it.consumed == key.length && it.abbreviated == 0 }) {
             repairSentence(key, ::exact)
         } else emptyList()
 
-        val result = if (full.isNotEmpty()) {
-            full.take(5) + direct.asSequence().filter { it !in fullChoices }.take(8).toList() + complete.take(4) +
-                full.drop(5) + direct + combined + prefix.take(8)
-        } else {
-            // Real dictionary abbreviations outrank generated guesses.
-            val exactSentence = paths.filter { it.consumed == key.length && it.abbreviated == 0 }
-                .map { Choice(it.text, it.consumed) }
-            exactSentence.take(3) + corrections.take(3) + repaired.take(3) + direct.take(5) + complete.take(4) +
-                combined.filter { it.consumed == key.length }.take(8) +
-                direct.drop(5).take(20) + prefix.take(10) + direct + corrections + combined
-        }
+        val exactSentence = paths.filter { it.consumed == key.length && it.abbreviated == 0 }
+            .map { Choice(it.text, it.consumed) }
+        val result = exactSentence.take(3) + corrections.take(3) + repaired.take(3) +
+            direct.take(5) + complete.take(4) + combined.filter { it.consumed == key.length }.take(8) +
+            direct.drop(5).take(20) + prefix.take(10) + direct + corrections + combined
         return result.asSequence().distinctBy { it.text to it.consumed }
             .take((count - 1).coerceAtLeast(0)).toList() + Choice(key, key.length)
     }

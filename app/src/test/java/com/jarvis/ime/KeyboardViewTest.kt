@@ -185,4 +185,13 @@ class KeyboardViewTest {
         tap("N"); tap("I"); tap("空格")
         awaitUi { text() == "十你" }
     }
+
+    @Test fun prefixSelectionLeavesOnlyTheRemainingPinyin() {
+        for (letter in "NIHAO") tap(letter.toString())
+        awaitUi { visible().filterIsInstance<TextView>().any { it.text.toString() == "你" } }
+        tap("你")
+        assertEquals("你hao", text())
+        tap("空格")
+        awaitUi { text() == "你好" }
+    }
 }

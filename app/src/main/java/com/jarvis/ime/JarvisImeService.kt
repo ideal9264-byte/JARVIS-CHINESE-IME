@@ -677,6 +677,7 @@ class JarvisImeService : InputMethodService() {
             textSize = 20f
             gravity = Gravity.CENTER
             contentDescription = "展开候选"
+            visibility = View.INVISIBLE
             setTextColor(Color.rgb(44, 60, 85))
             bindTap(this) {
                 if (more.visibility == View.VISIBLE) collapseCandidates()
@@ -2164,6 +2165,7 @@ class JarvisImeService : InputMethodService() {
         val ticket = ++generation
         candidatesSelectable = false
         candidatesFinal = false
+        expand.visibility = View.INVISIBLE
         if (candidateQuery != query && candidateScroll.alpha != .45f) candidateScroll.alpha = .45f
         toolbar.visibility = View.GONE
         candidatePanel.visibility = View.VISIBLE

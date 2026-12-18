@@ -108,7 +108,10 @@ class KeyboardViewTest {
         val height = root.height
         val keysHeight = key("Q").height * 4
         type("nihao")
-        awaitUi { visible().any { it.contentDescription == "展开候选" } }
+        awaitUi {
+            visible().any { it.contentDescription == "展开候选" } &&
+                visible().filterIsInstance<TextView>().any { it.text.toString() == "你好" }
+        }
         tool("展开候选")
         layoutKeyboard()
         val grid = visible().filterIsInstance<android.widget.GridView>().single()

@@ -93,6 +93,15 @@ class PinyinComposerTest {
         }
     }
 
+    @Test fun plausibleNeighborCorrectionDoesNotReplaceLiteralPinyin() {
+        val dict = mapOf("lanzheliuchang" to listOf("拦着流畅"), "kanzheliuchang" to listOf("看着流畅"))
+        val composer = PinyinComposer({ dict[it].orEmpty() }, { dict[it].orEmpty() }, enableCorrection = true)
+        val options = composer.choices("lanzheliuchang")
+        assertEquals("拦着流畅", options.first().text)
+        assertEquals("看着流畅", options[1].text)
+        assertEquals("lanzheliuchang", options.last().text)
+    }
+
     @Test fun adjacentTypoRanksAboveUnrelatedInitials() {
         val full = mapOf("nihao" to listOf("你好"))
         val composer = PinyinComposer(

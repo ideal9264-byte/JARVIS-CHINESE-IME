@@ -78,7 +78,7 @@ if [ ! -f "$test_apk" ]; then
   exit 1
 fi
 if ! adb install -r "$test_apk" ||
-   ! adb shell am instrument -w -r com.jarvis.ime.v26.preview.test/com.jarvis.ime.smoke.KeyboardSmoke | tr -d '\\r' | tee "$log"; then
+   ! adb shell am instrument -w -r com.jarvis.ime.v26.preview.test/com.jarvis.ime.smoke.KeyboardSmoke | tr -d '\r' | tee "$log"; then
   capture_failure
   exit 1
 fi

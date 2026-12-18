@@ -2,7 +2,7 @@ name: Android Debug APK
 
 on:
   push:
-    branches: [ main, ime-2.5 ]
+    branches: [ main, ime-2.5, ime-2.6 ]
   workflow_dispatch:
 
 permissions:

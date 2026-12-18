@@ -44,8 +44,49 @@ jobs:
           name: IME-emulator-screens
           path: build/ime-smoke/
           if-no-files-found: ignore
+  # A preview promoted from a checked artifact must retain its original signature.
+  publish-preview-232:
+    if: github.ref == 'refs/heads/main' && startsWith(github.event.head_commit.message, '[preview-2.3.2]')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    timeout-minutes: 5
+    steps:
+      - name: Download the APK verified on Android 15
+        uses: actions/download-artifact@v4
+        with:
+          name: JARVIS-Chinese-IME-debug
+          run-id: 50278404974
+          github-token: ${{ github.token }}
+          path: checked
+      - name: Verify signature, publish preview and confirm anonymous download
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v2.3.2-preview
+          APK: JARVIS-IME-2.3.2-preview.apk
+          SOURCE: 5675bfd5a7b625f4349b5df67dde60a4efeb4f3a
+          EXPECTED: ffb4f68d147e773d4d2a7a182f8e3c43cd7f1c8a985b9f35b5a310eeb7ae72a8
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/50279092710" --jq '.conclusion')" = success
+          test "$(gh api "repos/$GH_REPO/actions/runs/50278404974" --jq '.head_sha')" = "$SOURCE"
+          cp checked/app-debug.apk "$APK"
+          echo "$EXPECTED  $APK" | sha256sum -c -
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$tools/apksigner" verify "$APK"
+          if ! gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release create "$TAG" "$APK" --repo "$GH_REPO" --target "$SOURCE" --prerelease --latest=false \
+              --title "JARVIS 中文输入法 2.3.2 预览版" \
+              --notes "Android ARM64 测试包，可与 2.2 共存。支持拼音分词、展开候选和按笔顺手写找字。已通过 32 项自动化测试及 Android 15 模拟器输入验证。语音模型另行下载。"
+          fi
+          url=$(gh release view "$TAG" --repo "$GH_REPO" --json assets --jq '.assets[] | select(.name == "JARVIS-IME-2.3.2-preview.apk") | .url')
+          echo "APK download URL $url"
+          curl --proto '=https' --proto-redir '=https' --retry 4 --retry-all-errors --retry-delay 3 --max-time 60 -fsSL "$url" -o downloaded.apk
+          echo "$EXPECTED  downloaded.apk" | sha256sum -c -
   build:
-    if: "!startsWith(github.event.head_commit.message, '[retest ')"
+    if: "!startsWith(github.event.head_commit.message, '[retest ') && !startsWith(github.event.head_commit.message, '[preview-2.3.2]')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -11,8 +11,17 @@ mkdir -p build/ime-smoke
 if [ ! -w /dev/kvm ]; then
   sudo setfacl -m "u:$(id -un):rw" /dev/kvm
 fi
+sdkbin="$ANDROID_HOME/cmdline-tools/latest/bin"
+if [ ! -x "$sdkbin/sdkmanager" ]; then
+  sdkbin=$(dirname "$(find -L "$ANDROID_HOME/cmdline-tools" -name sdkmanager | sort -V | tail -1)")
+fi
+export PATH="$sdkbin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+command -v sdkmanager avdmanager adb
 image="system-images;android-35;google_apis;x86_64"
-sdkmanager --install "emulator" "$image" > /tmp/sdk-install.log
+sdkmanager --install "emulator" "$image" > /tmp/sdk-install.log || {
+  tail -c 800 /tmp/sdk-install.log
+  exit 1
+}
 echo no | avdmanager create avd -n ime_ci --device pixel_6 --package "$image" --force
 export ANDROID_SERIAL=emulator-5554
 adb start-server
@@ -29,6 +38,9 @@ test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 adb shell getprop ro.product.cpu.abilist
 adb install -r "$apk"
 adb shell input keyevent 82
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
 adb shell wm size 1080x2340
 adb shell wm density 420
 adb shell settings put secure show_ime_with_hard_keyboard 1

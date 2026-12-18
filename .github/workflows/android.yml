@@ -72,16 +72,19 @@ jobs:
           set -euo pipefail
           test "$(gh api "repos/$GH_REPO/actions/runs/50279092710" --jq '.conclusion')" = success
           test "$(gh api "repos/$GH_REPO/actions/runs/50278404974" --jq '.head_sha')" = "$SOURCE"
+          # Only test infrastructure may differ between the build and the release tag.
+          changed=$(gh api "repos/$GH_REPO/compare/$SOURCE...$GITHUB_SHA" --jq '[.files[].filename | select(startswith("ci/") or startswith(".github/workflows/") | not)] | length')
+          test "$changed" = 0
           cp checked/app-debug.apk "$APK"
           echo "$EXPECTED  $APK" | sha256sum -c -
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           "$tools/apksigner" verify "$APK"
           if ! gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release create "$TAG" "$APK" --repo "$GH_REPO" --target "$SOURCE" --prerelease --latest=false \
+            gh release create "$TAG" "$APK" --repo "$GH_REPO" --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "JARVIS 中文输入法 2.3.2 预览版" \
               --notes "Android ARM64 测试包，可与 2.2 共存。支持拼音分词、展开候选和按笔顺手写找字。已通过 32 项自动化测试及 Android 15 模拟器输入验证。语音模型另行下载。"
           fi
-          url=$(gh release view "$TAG" --repo "$GH_REPO" --json assets --jq '.assets[] | select(.name == "JARVIS-IME-2.3.2-preview.apk") | .url')
+          url=$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '.assets[] | select(.name == "JARVIS-IME-2.3.2-preview.apk") | .browser_download_url')
           echo "APK download URL $url"
           curl --proto '=https' --proto-redir '=https' --retry 4 --retry-all-errors --retry-delay 3 --max-time 60 -fsSL "$url" -o downloaded.apk
           echo "$EXPECTED  downloaded.apk" | sha256sum -c -

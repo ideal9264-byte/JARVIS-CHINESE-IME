@@ -44,6 +44,7 @@ for n in $(seq 1 100); do
   if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
   sleep 2
 done
+test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 adb shell getprop ro.product.cpu.abilist
 adb install -r "$apk"
@@ -60,19 +61,27 @@ adb shell ime set "$ime"
 adb shell am start -W -n com.jarvis.ime.v26.preview/com.jarvis.ime.MainActivity
 sleep 2
 test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-run_keystrokes() {
-  if [ -f "$test_apk" ]; then
-    adb install -r "$test_apk"
-    adb shell am instrument -w com.jarvis.ime.v26.preview.test/com.jarvis.ime.smoke.KeyboardSmoke | tee build/ime-smoke/typing.txt
-    grep -F "Verified real Android keyboard taps:" build/ime-smoke/typing.txt
-    adb exec-out screencap -p >build/ime-smoke/result.png
-  else
-    python3 ci/ime-smoke.py
-  fi
+log=build/ime-smoke/typing.txt
+capture_failure() {
+  adb exec-out screencap -p >build/ime-smoke/failure.png || true
+  adb logcat -d -b crash | tail -100 || true
+  adb logcat -d -s JarvisIME | tail -50 || true
 }
-run_keystrokes || {
-  adb exec-out screencap -p >build/ime-smoke/failure.png
-  adb logcat -d -b crash | tail -100
-  adb logcat -d -s JarvisIME | tail -50
+if [ ! -f "$test_apk" ]; then
+  echo 'Missing instrumentation APK; Android typing verification did not run' >&2
+  capture_failure
   exit 1
-}
+fi
+if ! adb install -r "$test_apk" ||
+   ! adb shell am instrument -w com.jarvis.ime.v26.preview.test/com.jarvis.ime.smoke.KeyboardSmoke | tee "$log"; then
+  capture_failure
+  exit 1
+fi
+if grep -Fq 'IME smoke failure:' "$log" ||
+   ! grep -Fxq 'Verified real Android keyboard taps: 我的哥这是啥ab12你好' "$log" ||
+   ! grep -Fxq 'INSTRUMENTATION_CODE: -1' "$log"; then
+  echo 'Android typing verification did not pass' >&2
+  capture_failure
+  exit 1
+fi
+adb exec-out screencap -p >build/ime-smoke/result.png || true

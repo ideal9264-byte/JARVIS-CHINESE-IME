@@ -2018,8 +2018,16 @@ class JarvisImeService : InputMethodService() {
         }
         selections.request(composing.length)
         candidatesSelectable = false
-        // Do not cancel and re-submit the same query when space follows a tap.
-        if (activeQuery != selections.query(composing)) refreshCandidates()
+        // Space is an explicit selection. Promote a queued debounce, but keep
+        // an already running decode for the same query instead of restarting it.
+        if (activeQuery != selections.query(composing)) {
+            refreshCandidates()
+        } else {
+            enqueueDecode?.let { scheduled ->
+                main.removeCallbacks(scheduled)
+                scheduled.run()
+            }
+        }
     }
 
     private val decoder = java.util.concurrent.ThreadPoolExecutor(1, 1, 0L,

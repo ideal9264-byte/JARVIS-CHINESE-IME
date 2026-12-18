@@ -71,7 +71,8 @@ class JarvisImeService : InputMethodService() {
     private var lift = 0
     private var offsetX = 0
     private lateinit var frame: FrameLayout
-    private lateinit var deck: LinearLayout
+    private lateinit var deck: FrameLayout
+    private lateinit var keyBody: FrameLayout
     private lateinit var preview: KeyPreview
     private var resizer: ResizeOverlay? = null
     private var longPunctuation = false
@@ -615,7 +616,7 @@ class JarvisImeService : InputMethodService() {
             setBackgroundColor(BOARD)
             setPadding(0, 0, 0, dp(40 + lift))
         }
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val root = FrameLayout(this)
         deck = root
         frame.addView(root, FrameLayout.LayoutParams(-1, boardHeight, Gravity.BOTTOM))
         preview = KeyPreview(this, unit)
@@ -627,7 +628,7 @@ class JarvisImeService : InputMethodService() {
         }
         populateToolbar()
         headerArea = FrameLayout(this)
-        root.addView(headerArea, LinearLayout.LayoutParams(-1, stripHeight))
+        root.addView(headerArea, FrameLayout.LayoutParams(-1, stripHeight))
         headerArea.addView(toolbar, android.widget.FrameLayout.LayoutParams(-1, -1))
         voiceBar = makeRow().apply { visibility = View.GONE }
         voiceStatus = TextView(this).apply {
@@ -695,8 +696,13 @@ class JarvisImeService : InputMethodService() {
         candidatePanel.addView(candidateStrip, LinearLayout.LayoutParams(-1, dp(35)))
         headerArea.addView(candidatePanel, android.widget.FrameLayout.LayoutParams(-1, -1))
 
+        // This view sits in Android's wrap-content IME window. Give the
+        // keyboard body an explicit rectangle rather than asking a weighted
+        // zero-height panel to obtain space from the window's first measure.
+        keyBody = FrameLayout(this)
+        root.addView(keyBody, FrameLayout.LayoutParams(-1, pitch * 4).apply { topMargin = stripHeight })
         panelHost = FrameLayout(this)
-        root.addView(panelHost, LinearLayout.LayoutParams(-1, 0, 1f))
+        keyBody.addView(panelHost, FrameLayout.LayoutParams(-1, -1))
         grid = CandidateAdapter()
         more = GridView(this).apply {
             visibility = View.GONE
@@ -707,7 +713,7 @@ class JarvisImeService : InputMethodService() {
             verticalSpacing = dp(3)
             adapter = grid
         }
-        root.addView(more, LinearLayout.LayoutParams(-1, 0, 1f))
+        keyBody.addView(more, FrameLayout.LayoutParams(-1, -1))
         renderKeyboard()
         clearCandidates()
         return frame
@@ -1023,6 +1029,7 @@ class JarvisImeService : InputMethodService() {
 
     private fun makeRow(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
+        isBaselineAligned = false
         gravity = Gravity.CENTER
     }
 
@@ -1152,6 +1159,14 @@ class JarvisImeService : InputMethodService() {
         if (deck.layoutParams.height != boardHeight) {
             deck.layoutParams.height = boardHeight
             deck.requestLayout()
+        }
+        val headerHeight = if (panel >= 5) 0 else stripHeight
+        val bodyBounds = keyBody.layoutParams as FrameLayout.LayoutParams
+        val bodyHeight = boardHeight - headerHeight
+        if (bodyBounds.height != bodyHeight || bodyBounds.topMargin != headerHeight) {
+            bodyBounds.height = bodyHeight
+            bodyBounds.topMargin = headerHeight
+            keyBody.layoutParams = bodyBounds
         }
         frame.setPadding(0, 0, 0, dp(40 + lift))
     }

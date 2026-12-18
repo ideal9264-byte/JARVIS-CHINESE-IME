@@ -22,7 +22,16 @@ sdkmanager --install "emulator" "$image" > /tmp/sdk-install.log || {
   tail -c 800 /tmp/sdk-install.log
   exit 1
 }
-echo no | avdmanager create avd -n ime_ci --device pixel_6 --package "$image" --force
+export ANDROID_USER_HOME="$HOME/.android"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | avdmanager create avd --name ime_ci --device pixel_6 --package "$image" --force --path "$ANDROID_AVD_HOME/ime_ci.avd"
+avdmanager list avd
+"$ANDROID_HOME/emulator/emulator" -list-avds
+if [ ! -f "$ANDROID_AVD_HOME/ime_ci.ini" ]; then
+  test -f "$ANDROID_AVD_HOME/ime_ci.avd/config.ini"
+  printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/ime_ci.avd" >"$ANDROID_AVD_HOME/ime_ci.ini"
+fi
 export ANDROID_SERIAL=emulator-5554
 adb start-server
 "$ANDROID_HOME/emulator/emulator" -avd ime_ci -port 5554 -no-window -no-audio -no-snapshot \

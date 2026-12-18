@@ -9,7 +9,43 @@ permissions:
   contents: write
   actions: read
 jobs:
+  # Retry infrastructure checks on an existing APK without re-signing it.
+  verify-existing:
+    if: startsWith(github.event.head_commit.message, '[retest ')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Identify previous build
+        id: previous
+        env:
+          COMMIT_SUBJECT: ${{ github.event.head_commit.message }}
+        run: |
+          [[ "$COMMIT_SUBJECT" =~ ^\[retest\ ([0-9]+)\] ]] || exit 1
+          echo "run=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: JARVIS-Chinese-IME-debug
+          run-id: ${{ steps.previous.outputs.run }}
+          github-token: ${{ github.token }}
+          path: app/build/outputs/apk/debug
+      - name: Verify and type on an Android 15 emulator
+        timeout-minutes: 12
+        run: |
+          sha256sum app/build/outputs/apk/debug/app-debug.apk
+          bash ci/ime-emulator.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: IME-emulator-screens
+          path: build/ime-smoke/
+          if-no-files-found: ignore
   build:
+    if: "!startsWith(github.event.head_commit.message, '[retest ')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

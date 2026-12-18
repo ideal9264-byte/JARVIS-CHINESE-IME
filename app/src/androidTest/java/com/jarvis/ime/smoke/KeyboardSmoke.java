@@ -30,10 +30,7 @@ public final class KeyboardSmoke extends Instrumentation {
         try {
             pkg = getTargetContext().getPackageName();
             if ("installVoice".equals(mode)) {
-                com.jarvis.ime.DialectModelStore.INSTANCE.download(getTargetContext(),
-                    () -> false, (progress, status) -> kotlin.Unit.INSTANCE);
-                if (!com.jarvis.ime.DialectModelStore.INSTANCE.ready(getTargetContext()))
-                    throw new AssertionError("Android model store did not mark the downloaded models ready");
+                verifyModelDownloadResumes();
                 results.putString("stream", "\nVerified Android model download and integrity\n");
                 finish(Activity.RESULT_OK, results);
                 return;
@@ -78,10 +75,35 @@ public final class KeyboardSmoke extends Instrumentation {
             finish(Activity.RESULT_OK, results);
         } catch (Throwable failure) {
             results.putString("stream", "\nIME smoke failure: " + android.util.Log.getStackTraceString(failure)
-                + "\nTouch trace: " + tapTrace + "\nVisible test app/IME labels: " + visibleLabels() + "\n");
-            capture("failure-live.png");
+                + "\nTouch trace: " + tapTrace + "\nVisible test app/IME labels: " + (browser == null ? "(not started)" : visibleLabels()) + "\n");
+            if (browser != null) capture("failure-live.png");
             finish(Activity.RESULT_CANCELED, results);
         }
+    }
+
+    private void verifyModelDownloadResumes() {
+        android.content.Context context = getTargetContext();
+        com.jarvis.ime.DialectModelStore store = com.jarvis.ime.DialectModelStore.INSTANCE;
+        if (store.ready(context))
+            throw new AssertionError("Model resume must start on a fresh app install");
+        boolean[] pause = {false};
+        try {
+            store.download(context, () -> pause[0], (progress, status) -> {
+                if (progress > 0) pause[0] = true;
+                return kotlin.Unit.INSTANCE;
+            });
+            throw new AssertionError("Model store returned success despite interruption");
+        } catch (Exception cause) {
+            if (!(cause instanceof InterruptedException) || !pause[0])
+                throw new AssertionError("Model download did not stop at the requested checkpoint", cause);
+        }
+        java.io.File dir = store.file(context, "model.int8.onnx").getParentFile();
+        java.io.File cached = new java.io.File(dir, "model.int8.onnx.part-000");
+        if (cached.length() != 8L * 1024 * 1024 || store.ready(context))
+            throw new AssertionError("Interruption lost the completed 8 MiB part or marked a partial model ready");
+        store.download(context, () -> false, (progress, status) -> kotlin.Unit.INSTANCE);
+        if (!store.ready(context))
+            throw new AssertionError("Resumed Android model did not become ready");
     }
 
     private void verifyOfflineQuietVoice() {

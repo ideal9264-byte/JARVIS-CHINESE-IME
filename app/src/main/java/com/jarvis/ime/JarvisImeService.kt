@@ -575,6 +575,7 @@ class JarvisImeService : InputMethodService() {
         voiceActive = false
         inlineVoice.cancel()
         if (::voiceBar.isInitialized) voiceBar.visibility = View.GONE
+        if (::voiceStatus.isInitialized) voiceStatus.text = ""
         if (::toolbar.isInitialized) toolbar.visibility =
             if (panel >= 6 || panel == 5 || composing.isNotEmpty()) View.GONE else View.VISIBLE
     }
@@ -635,6 +636,7 @@ class JarvisImeService : InputMethodService() {
             gravity = Gravity.CENTER_VERTICAL
             textSize = 14f
             setSingleLine(true)
+            ellipsize = android.text.TextUtils.TruncateAt.START
             setPadding(dp(8), 0, dp(4), 0)
             setTextColor(Color.rgb(35, 63, 105))
         }
@@ -2429,10 +2431,19 @@ class JarvisImeService : InputMethodService() {
         voiceStop.isEnabled = true
         inlineVoice.start({ message ->
             if (voiceActive && ticket == voiceSession) voiceStatus.text = message
+        }, { preview ->
+            // Preview stays in the keyboard. Only one final result can enter
+            // the active editor, so cancel never deletes text or leaves a draft.
+            if (voiceActive && ticket == voiceSession && isInputViewShown &&
+                currentInputEditorInfo?.packageName == targetPackage &&
+                currentInputEditorInfo?.fieldId == targetField && !privateField()) {
+                voiceStatus.text = preview
+            }
         }, { text, error ->
             if (voiceActive && ticket == voiceSession) {
                 voiceActive = false
                 voiceBar.visibility = View.GONE
+                voiceStatus.text = ""
                 toolbar.visibility = View.VISIBLE
                 val now = currentInputEditorInfo
                 if (error != null) notice(error)

@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.widget.TextView
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -151,11 +152,7 @@ class KeyboardViewTest {
 
     @Test fun multipleSpacesBeforeCallbacksAreAppliedInOrder() {
         for (letter in "NI HAO WO  ") tap(if (letter == ' ') "空格" else letter.toString())
-        val limit = System.nanoTime() + 4_000_000_000L
-        while (text() != "你好我 " && System.nanoTime() < limit) {
-            Thread.sleep(5)
-            shadowOf(Looper.getMainLooper()).idle()
-        }
+        awaitUi { text() == "你好我 " }
         assertEquals("你好我 ", text())
     }
 
@@ -176,8 +173,11 @@ class KeyboardViewTest {
     private fun awaitUi(condition: () -> Boolean) {
         val until = System.nanoTime() + 6_000_000_000L
         do {
+            // Run delayed Android callbacks on the virtual clock, then yield
+            // real time for the dictionary executor to return its results.
+            shadowOf(Looper.getMainLooper()).idleFor(8, TimeUnit.MILLISECONDS)
+            if (condition()) return
             Thread.sleep(8)
-            shadowOf(Looper.getMainLooper()).idle()
             if (condition()) return
         } while (System.nanoTime() < until)
         fail("No matching UI result before timeout")

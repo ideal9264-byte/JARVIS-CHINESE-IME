@@ -78,7 +78,7 @@ class JarvisImeService : InputMethodService() {
     private var longPunctuation = false
     private var spaceTravel = 0f
     private var draggingSpace = false
-    private var keyFont = 20
+    private var keyFont = 23
     private var keyGap = 2
     private var keyboardWidth = 100
     private var emojiCategory = 0
@@ -166,7 +166,7 @@ class JarvisImeService : InputMethodService() {
         keyHeight = prefs.getInt("height", 47).coerceIn(36, 72)
         lift = prefs.getInt("lift", 0).coerceIn(0, 100)
         offsetX = prefs.getInt("offset", 0).coerceIn(-64, 64)
-        keyFont = prefs.getInt("font", 20).coerceIn(14, 26)
+        keyFont = prefs.getInt("font", 23).coerceIn(14, 26)
         keyGap = prefs.getInt("gap", 2).coerceIn(1, 5)
         keyboardWidth = prefs.getInt("width", 100).coerceIn(65, 100)
         recentEmoji.clear()
@@ -1006,7 +1006,6 @@ class JarvisImeService : InputMethodService() {
             gravity = Gravity.CENTER
             setSingleLine(true)
             includeFontPadding = false
-            textSize = 12f
             contentDescription = when (label) {
                 "⌫" -> "删除"
                 "空格" -> "空格，长按语音，横滑移动光标"
@@ -1036,6 +1035,7 @@ class JarvisImeService : InputMethodService() {
 
     private fun switchPanel(target: Int) {
         if (composing.isNotEmpty()) finishPinyin()
+        if (followingWords) clearCandidates()
         if (panel == 13 || target == 13 || panel == 14 || target == 14) {
             ink?.clear(false)
             ink = null
@@ -1174,6 +1174,7 @@ class JarvisImeService : InputMethodService() {
 
     private fun renderKeyboard() {
         if (!::panelHost.isInitialized) return
+        if (followingWords) clearCandidates()
         collapseCandidates()
         if (voiceActive) cancelInlineVoice()
         headerArea.visibility = if (panel >= 5) View.GONE else View.VISIBLE
@@ -1862,7 +1863,7 @@ class JarvisImeService : InputMethodService() {
         }
         keyArea.addView(hands)
         simpleAction("恢复默认尺寸") {
-            lift = 0; offsetX = 0; keyHeight = 47; keyboardWidth = 100; keyFont = 20; keyGap = 2; singleHand = 0
+            lift = 0; offsetX = 0; keyHeight = 47; keyboardWidth = 100; keyFont = 23; keyGap = 2; singleHand = 0
             saveSettings(); renderKeyboard()
         }
         simpleAction("返回键盘预览") { switchPanel(0) }
@@ -1970,6 +1971,7 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun typeCharacter(ch: Char) {
+        if (followingWords) clearCandidates()
         val letter = if (shifted) ch.uppercaseChar() else ch
         if (englishMode || directInput || shifted) {
             currentInputConnection?.commitText(letter.toString(), 1)
@@ -1982,6 +1984,7 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun typeSymbol(value: String) {
+        if (followingWords) clearCandidates()
         if (composing.isNotEmpty()) finishPinyin()
         currentInputConnection?.commitText(value, 1)
     }
@@ -2006,6 +2009,7 @@ class JarvisImeService : InputMethodService() {
 
     private fun handleSpace() {
         if (composing.isEmpty()) {
+            if (followingWords) clearCandidates()
             currentInputConnection?.commitText(" ", 1)
             return
         }
@@ -2268,7 +2272,9 @@ class JarvisImeService : InputMethodService() {
         }
         val word = convert(choice.text) + spaces
         if (choice.consumed >= composing.length) {
-            commitText(prefix() + word)
+            val fullWord = prefix() + word
+            commitText(fullWord)
+            showFollowingWords(fullWord)
             return
         }
         if (boundary) {
@@ -2281,7 +2287,38 @@ class JarvisImeService : InputMethodService() {
         refreshCandidates()
     }
 
+    private var followingWords = false
+    // Fixed on-device continuations; no reading previous editor text, network,
+    // persistence or personalization for this feature.
+    private val continuations = mapOf(
+        "我的哥" to listOf("看好了", "你看", "这是"),
+        "你好" to listOf("请问", "你是", "今天"),
+        "谢谢" to listOf("你", "大家", "帮忙"),
+        "看好了" to listOf("这才是", "就是", "以后"),
+        "这是" to listOf("什么", "我的", "你的"),
+        "今天" to listOf("晚上", "下午", "上午", "天气", "我们"),
+        "明天" to listOf("见", "早上", "一起", "再说"),
+        "我们" to listOf("一起", "去", "现在", "可以"),
+        "我想" to listOf("知道", "问", "试试", "去"),
+        "我觉得" to listOf("可以", "还行", "不错", "不行"),
+        "可以" to listOf("吗", "的", "试试", "帮我"),
+        "你" to listOf("好", "是", "想", "在"), "我" to listOf("想", "是", "的", "在"),
+        "你在" to listOf("干嘛", "哪儿", "哪里"), "加油" to listOf("啊", "吧", "呀"),
+        "好的" to listOf("谢谢", "收到", "明白"), "早上" to listOf("好", "见", "起来")
+    )
+
+    private fun showFollowingWords(word: String) {
+        if (panel != 0 || scheme != 0 || directInput || englishMode || voiceActive ||
+                word.isEmpty() || word.last() !in '\u3400'..'\u9fff') return
+        val options = continuations.entries.firstOrNull { word.endsWith(it.key) }?.value ?: return
+        followingWords = true
+        composingLabel.text = "联想"
+        showCandidates(options.map { PinyinComposer.Choice(it, 0) }, "")
+        expand.visibility = View.GONE
+    }
+
     private fun clearCandidates() {
+        followingWords = false
         accepted.clear()
         selections.clear()
         if (!::candidateRow.isInitialized) return
@@ -2305,6 +2342,7 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun deleteCharacter() {
+        if (followingWords) clearCandidates()
         selections.clear()
         cancelInlineVoice()
         if (composing.isNotEmpty() && !englishMode) {
@@ -2325,6 +2363,7 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun handleEnter() {
+        if (followingWords) clearCandidates()
         if (composing.isNotEmpty()) {
             handleSpace()
             return

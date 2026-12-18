@@ -10,6 +10,7 @@ plugins {
 android {
     namespace = "com.jarvis.ime"
     compileSdk = 35
+    testOptions.unitTests.isIncludeAndroidResources = true
 
     defaultConfig {
         applicationId = "com.jarvis.ime"
@@ -144,3 +145,12 @@ val prepareWhisperRuntime by tasks.registering {
 // Model files are delivered separately and saved in private app storage.
 android.sourceSets.getByName("main").assets.exclude("whisper-small/**")
 tasks.named("preBuild").configure { dependsOn(prepareWhisperRuntime) }
+
+// Ship a read-only, directly mappable index. Keep the original phrase data
+// for the dictionary management activity, plus all upstream notices.
+android.sourceSets.getByName("main").assets.apply {
+    srcDir(layout.buildDirectory.dir("generated/imeAssets"))
+    exclude("character_pinyin.txt", "word_frequency.txt")
+}
+android.androidResources.noCompress += "jidx"
+tasks.named("preBuild").configure { dependsOn(":dictionary:packPinyin") }

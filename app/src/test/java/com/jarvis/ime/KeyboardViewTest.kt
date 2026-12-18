@@ -23,7 +23,7 @@ import org.robolectric.annotation.LooperMode
 // Actual Android IME view hierarchy and editable connection, under a paused
 // Robolectric main looper. These tests check behavior, not device frame times.
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE)
+@Config(sdk = [34])
 @LooperMode(LooperMode.Mode.PAUSED)
 class KeyboardViewTest {
     private val controller = Robolectric.buildService(JarvisImeService::class.java)

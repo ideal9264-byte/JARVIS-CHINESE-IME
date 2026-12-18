@@ -124,15 +124,29 @@ class PinyinComposerTest {
         assertEquals("我们今天去玩", composer.choices("womenjintianquwan").first().text)
     }
 
+    private fun packedFile(): File = listOf(
+        File("build/generated/imeAssets/pinyin.jidx"), File("app/build/generated/imeAssets/pinyin.jidx")
+    ).first { it.isFile }
+
+    private fun packedIndex(): PackedPinyin = packedFile().inputStream().channel.use { file ->
+        PackedPinyin(file.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, file.size()))
+    }
+
+    @Test fun shippingIndexHasAllModesAndRejectsTruncation() {
+        val index = packedIndex()
+        assertTrue("你好" in index.findExact("nihao"))
+        assertTrue(index.findAbbreviation("nh").isNotEmpty())
+        assertTrue("你好" in index.findDigits(PinyinIndex.toDigits("nihao")))
+        assertTrue(index.findExact("zzzzzzzzzzzzzzzz").isEmpty())
+        assertTrue(index.weight("中国") > 0)
+        assertEquals(0, index.weight("zzzzzzzzzzzzzzzz"))
+        val header = ByteArray(PackedPinyin.HEADER)
+        packedFile().inputStream().use { java.io.DataInputStream(it).readFully(header) }
+        assertThrows(IllegalArgumentException::class.java) { PackedPinyin(java.nio.ByteBuffer.wrap(header)) }
+    }
+
     @Test fun continuousTypingWithRealDictionary() {
-        fun asset(name: String): File = listOf(
-            File("src/main/assets", name), File("app/src/main/assets", name)
-        ).first { it.isFile }
-        val index = asset("phrase_pinyin.txt").reader().use { p ->
-            asset("character_pinyin.txt").reader().use { c ->
-                asset("word_frequency.txt").reader().use { f -> PinyinIndex.load(p, c, f) }
-            }
-        }
+        val index = packedIndex()
         val composer = PinyinComposer(index::find, index::findExact, index::weight, true)
         val inputs = listOf("nihaoshijie", "womenjintianquwan", "woxiangshuruzhongwen", "nihao", "zhongguo")
         val times = ArrayList<Long>()

@@ -224,7 +224,7 @@ class JarvisImeService : InputMethodService() {
     private var symbolCategory = 0
     private val recentSymbols = ArrayList<String>()
     private var directInput = false
-    @Volatile private var index: PinyinIndex? = null
+    @Volatile private var index: PackedPinyin? = null
     @Volatile private var importedWords: Map<String, List<String>> = emptyMap()
     private var importRefreshInFlight = false
     private var loadedImportsRevision = -1L
@@ -293,7 +293,7 @@ class JarvisImeService : InputMethodService() {
     
 
     // Fast, offline, curated core: usable immediately, including on the first launch
-    // while the larger packaged dictionary is being imported in the background.
+    // while a worker opens the read-only dictionary in the APK.
     private val basicWords = linkedMapOf(
         "ni" to listOf("你", "尼", "呢"),
         "hao" to listOf("好", "号", "浩"),
@@ -524,40 +524,20 @@ class JarvisImeService : InputMethodService() {
             lexicon = LocalLexicon(this)
             worker.execute {
                 try {
-                    // Versioned, private cache of the shipped dictionary only.
-                    val buildStamp = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
-                    val cache = java.io.File(cacheDir, "pinyin-index-format1-$buildStamp.bin")
-                    cacheDir.listFiles()?.filter { it.name.startsWith("pinyin-index-") && it != cache }
-                        ?.forEach { it.delete() }
-                    val loaded = runCatching {
-                        cache.inputStream().use { PinyinIndex.readCompiled(it) }
-                    }.getOrElse {
-                        cache.delete()
-                        val fresh = assets.open("phrase_pinyin.txt").reader(Charsets.UTF_8).use { phrases ->
-                            assets.open("character_pinyin.txt").reader(Charsets.UTF_8).use { characters ->
-                                assets.open("word_frequency.txt").reader(Charsets.UTF_8).use { frequencies ->
-                                    PinyinIndex.load(phrases, characters, frequencies)
-                                }
-                            }
+                    index = assets.openFd("pinyin.jidx").use { asset ->
+                        java.io.FileInputStream(asset.fileDescriptor).use { stream ->
+                            val buffer = stream.channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY,
+                                asset.startOffset, asset.length)
+                            PackedPinyin(buffer)
                         }
-                        // Publish before serialization; first input need not wait for disk writes.
-                        index = fresh
-                        main.post { if (composing.isNotEmpty()) refreshCandidates() }
-                        val tmp = java.io.File(cache.parentFile, cache.name + ".tmp")
-                        runCatching {
-                            tmp.outputStream().use { fresh.writeCompiled(it) }
-                            check(tmp.renameTo(cache))
-                        }
-                        tmp.delete()
-                        fresh
                     }
-                    index = loaded
-                    main.post { if (composing.isNotEmpty()) refreshCandidates() }
-                    loaded.prepareDigits()
+                    // Remove obsolete rebuilt indexes left by an in-place upgrade.
+                    cacheDir.listFiles()?.filter { it.name.startsWith("pinyin-index-format1-") }
+                        ?.forEach { it.delete() }
                 } catch (e: Exception) {
                     android.util.Log.e("JarvisIME", "Offline dictionary load failed", e)
                 }
-                main.post { if (composing.isNotEmpty()) refreshCandidates() }
+                main.post { if (!worker.isShutdown && composing.isNotEmpty()) refreshCandidates() }
                 // The IME uses the immutable index. Imported user words are queried separately.
                 try {
                     strokeIndex = assets.open("stroke.dict.yaml").reader(Charsets.UTF_8).use { StrokeIndex.load(it) }
@@ -1605,8 +1585,7 @@ class JarvisImeService : InputMethodService() {
     private val decodedCache = object : LinkedHashMap<String, List<PinyinComposer.Choice>>(64, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<PinyinComposer.Choice>>?): Boolean = size > 64
     }
-    private var cachedIndex: PinyinIndex? = null
-    private var cachedDigitsReady = false
+    private var cachedIndex: PackedPinyin? = null
     private var cachedImports: Map<String, List<String>>? = null
     private var cachedSuggest = false
     @Volatile private var learningRevision = 0
@@ -1617,13 +1596,11 @@ class JarvisImeService : InputMethodService() {
         val revision = learningRevision
         val expanded = superSuggest
         val learningEnabled = learnEnabled
-        val digitsReady = dictionary?.digitsReady == true
-        if (cachedIndex !== dictionary || cachedDigitsReady != digitsReady || cachedImports !== imported ||
+        if (cachedIndex !== dictionary || cachedImports !== imported ||
             cachedSuggest != expanded || cachedLearningRevision != revision ||
             cachedLearningEnabled != learningEnabled) {
             decodedCache.clear()
             cachedIndex = dictionary
-            cachedDigitsReady = digitsReady
             cachedImports = imported
             cachedSuggest = expanded
             cachedLearningRevision = revision

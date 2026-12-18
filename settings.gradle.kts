@@ -7,3 +7,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "JARVISChineseIME"
 include(":app")
+include(":dictionary")

@@ -11,12 +11,13 @@ import kotlin.math.ln
 
 /** Immutable, offline full-pinyin and abbreviation indexes. */
 class PinyinIndex private constructor(
-    private val exact: Map<String, List<String>>,
-    private val mixed: Map<String, List<String>>,
-    private val frequencies: Map<String, Int>
+    internal val exact: Map<String, List<String>>,
+    internal val mixed: Map<String, List<String>>,
+    internal val frequencies: Map<String, Int>
 ) {
     @Volatile private var digits: Map<String, List<String>>? = null
     val digitsReady: Boolean get() = digits != null
+    internal val digitEntries: Map<String, List<String>> get() = checkNotNull(digits)
     @Synchronized fun prepareDigits() {
         if (digits != null) return
         val table = HashMap<String, MutableList<String>>()

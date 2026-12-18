@@ -43,12 +43,14 @@ public final class KeyboardSmoke extends Instrumentation {
             stagePrefix();
             require("我的ge", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
             key("哥");
+            require("看好了", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
             letters("ZHESHISHA"); key("这是啥");
             key("切换到英文"); letters("ab");
             key("123"); key("1"); key("2"); key("返回");
-            key("切换到中文"); letters("NIHAO");
+            key("切换到中文"); letters("NIAHO");
             key("展开候选"); key("收起候选"); key("你好");
-            String expected = "我的哥这是啥ab12你好";
+            key("请问");
+            String expected = "我的哥这是啥ab12你好请问";
             editor(expected);
             capture("verified-editor.png");
             results.putString("stream", "\nVerified real Android keyboard taps: " + expected + "\n");

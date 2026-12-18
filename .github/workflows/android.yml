@@ -189,7 +189,9 @@ jobs:
           path: apksigner.jar
       - name: Verify and type on an Android 15 emulator
         if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[emulator]')
-        timeout-minutes: 12
+        timeout-minutes: 20
+        env:
+          IME_VOICE_SMOKE: ${{ contains(github.event.head_commit.message, '[voice-smoke]') && '1' || '0' }}
         run: bash ci/ime-emulator.sh
       - uses: actions/upload-artifact@v4
         if: always() && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[emulator]'))

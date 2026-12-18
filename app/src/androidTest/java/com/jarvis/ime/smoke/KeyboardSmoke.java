@@ -16,10 +16,12 @@ import android.view.accessibility.AccessibilityWindowInfo;
 public final class KeyboardSmoke extends Instrumentation {
     private UiAutomation browser;
     private String pkg;
+    private String mode;
     private final StringBuilder tapTrace = new StringBuilder();
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
+        mode = args == null ? "typing" : args.getString("mode", "typing");
         start();
     }
 
@@ -27,6 +29,15 @@ public final class KeyboardSmoke extends Instrumentation {
         Bundle results = new Bundle();
         try {
             pkg = getTargetContext().getPackageName();
+            if ("installVoice".equals(mode)) {
+                com.jarvis.ime.DialectModelStore.INSTANCE.download(getTargetContext(),
+                    () -> false, (progress, status) -> kotlin.Unit.INSTANCE);
+                if (!com.jarvis.ime.DialectModelStore.INSTANCE.ready(getTargetContext()))
+                    throw new AssertionError("Android model store did not mark the downloaded models ready");
+                results.putString("stream", "\nVerified Android model download and integrity\n");
+                finish(Activity.RESULT_OK, results);
+                return;
+            }
             browser = getUiAutomation();
             AccessibilityServiceInfo config = browser.getServiceInfo();
             config.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
@@ -37,6 +48,13 @@ public final class KeyboardSmoke extends Instrumentation {
             startActivitySync(intent);
             tap(editor(null));
             verifyVisibleKeyboardAndEditor();
+            if ("offlineVoice".equals(mode)) {
+                verifyOfflineQuietVoice();
+                results.putString("stream", "\nVerified offline Android microphone, silence and cancellation\n");
+                finish(Activity.RESULT_OK, results);
+                return;
+            }
+            if (!"typing".equals(mode)) throw new AssertionError("Unknown smoke mode: " + mode);
             if (select("展开候选", AccessibilityWindowInfo.TYPE_INPUT_METHOD) != null)
                 throw new AssertionError("Idle keyboard showed candidates");
             letters("WODEGE");
@@ -64,6 +82,33 @@ public final class KeyboardSmoke extends Instrumentation {
             capture("failure-live.png");
             finish(Activity.RESULT_CANCELED, results);
         }
+    }
+
+    private void verifyOfflineQuietVoice() {
+        if (android.provider.Settings.Global.getInt(getTargetContext().getContentResolver(),
+                android.provider.Settings.Global.AIRPLANE_MODE_ON, 0) != 1)
+            throw new AssertionError("Airplane mode must be on before testing offline recording");
+        final int ime = AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+        letters("NIHAO");
+        key("你好");
+        editor("你好");
+        key("语音输入");
+        require("正在听…说完点结束", ime);
+        SystemClock.sleep(1200); // Emulator input is deliberately silent, not the host microphone.
+        key("结束");
+        require("语音输入", ime);
+        SystemClock.sleep(750);
+        editor("你好");
+        key("语音输入");
+        require("正在听…说完点结束", ime);
+        key("取消");
+        require("语音输入", ime);
+        SystemClock.sleep(750);
+        editor("你好");
+        letters("NIHAO");
+        key("你好");
+        editor("你好你好");
+        capture("verified-offline-quiet-voice.png");
     }
 
     // Physical touch sequence, not direct text injection. Compare the entire editor

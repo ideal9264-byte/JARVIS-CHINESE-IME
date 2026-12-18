@@ -90,3 +90,22 @@ if grep -Fq 'IME smoke failure:' "$log" ||
   exit 1
 fi
 adb exec-out run-as com.jarvis.ime.v27.preview cat files/verified-editor.png >build/ime-smoke/result.png || rm -f build/ime-smoke/result.png
+
+if [[ "${IME_VOICE_SMOKE:-0}" == 1 ]]; then
+  runner=com.jarvis.ime.v27.preview.test/com.jarvis.ime.smoke.KeyboardSmoke
+  adb shell pm grant com.jarvis.ime.v27.preview android.permission.RECORD_AUDIO
+  adb shell am instrument -w -r -e mode installVoice "$runner" | tr -d '\r' | tee build/ime-smoke/model-install.txt
+  grep -Fxq 'Verified Android model download and integrity' build/ime-smoke/model-install.txt
+  grep -Fxq 'INSTRUMENTATION_CODE: -1' build/ime-smoke/model-install.txt
+  adb shell cmd connectivity airplane-mode enable
+  adb shell svc wifi disable
+  adb shell svc data disable
+  adb shell input keyevent 82
+  adb shell am instrument -w -r -e mode offlineVoice "$runner" | tr -d '\r' | tee build/ime-smoke/voice-offline.txt
+  if ! grep -Fxq 'Verified offline Android microphone, silence and cancellation' build/ime-smoke/voice-offline.txt ||
+     ! grep -Fxq 'INSTRUMENTATION_CODE: -1' build/ime-smoke/voice-offline.txt; then
+    capture_failure
+    exit 1
+  fi
+  adb exec-out run-as com.jarvis.ime.v27.preview cat files/verified-offline-quiet-voice.png >build/ime-smoke/voice-offline.png
+fi

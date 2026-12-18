@@ -251,15 +251,17 @@ class KeyboardViewTest {
         type("wodege")
         assertEquals("", text())
         assertTrue(key("wo'de'ge").isEnabled)
-        awaitUi { visible().any { it is TextView && it.text.toString() == "我的" } }
+        awaitUi { visible().any { it is TextView && it.isEnabled && it.text.toString() == "我的" } }
         tap("我的")
         assertEquals("", text())
         assertTrue(key("我的ge").isEnabled)
         tap("⌫")
         assertTrue(key("wo'de'ge").isEnabled)
-        awaitUi { visible().any { it is TextView && it.text.toString() == "我的" } }
+        assertFalse(visible().any { it is TextView && it.isEnabled && it.text.toString() == "我的" })
+        awaitUi { visible().any { it is TextView && it.isEnabled && it.text.toString() == "我的" } }
         tap("我的")
-        awaitUi { visible().any { it is TextView && it.text.toString() == "哥" } }
+        assertTrue(key("我的ge").isEnabled)
+        awaitUi { visible().any { it is TextView && it.isEnabled && it.text.toString() == "哥" } }
         tap("哥")
         assertEquals("我的哥", text())
         assertTrue(key("换行").isEnabled)

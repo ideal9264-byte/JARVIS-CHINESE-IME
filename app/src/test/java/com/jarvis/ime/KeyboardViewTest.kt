@@ -179,11 +179,11 @@ class KeyboardViewTest {
                 try { pad.dispatchTouchEvent(event) } finally { event.recycle() }
             }
         }
-        trace(true); trace(false); tap("撤销"); trace(false)
+        trace(true); trace(false); tap("⌫"); trace(false)
         awaitUi { visible().filterIsInstance<TextView>().any { it.text.toString() == "十" } }
         tap("十")
         assertEquals("十", text())
-        trace(true); tap("清空"); tap("拼音")
+        trace(true); tap("重输"); tap("←")
         tap("N"); tap("I"); tap("空格")
         awaitUi { text() == "十你" }
     }

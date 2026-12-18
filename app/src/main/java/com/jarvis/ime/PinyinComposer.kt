@@ -352,13 +352,18 @@ class PinyinComposer(
                 if (result.size < limit && word != key && word !in result)
                     result[word] = Choice(word, length)
             }
-            full.take(6).forEach { offer(it, key.length) }
+            // A mixed spelling (e.g. wodeg) may point at the very same
+            // phrase as the entire key. It is not a selectable word boundary.
+            full.take(if (full.first().length > 1) 3 else 9).forEach { offer(it, key.length) }
+            var prefixes = 0
             for (end in minOf(key.length - 1, 20) downTo 1) {
                 if (end == 1 && key[0] !in "aoe") continue
+                if (key[end] in "aeiouv" && key[end - 1] !in "aeiouvng") continue
                 val prefix = exact(key.substring(0, end))
                 if (prefix.isEmpty()) continue
-                prefix.take(6).forEach { offer(it, end) }
-                break
+                val before = result.size
+                prefix.asSequence().filter { it !in full }.take(4).forEach { offer(it, end) }
+                if (result.size > before && ++prefixes == 2) break
             }
             direct.asSequence().filter { it.text !in full }.take(6).forEach { offer(it.text, it.consumed) }
             full.forEach { offer(it, key.length) }

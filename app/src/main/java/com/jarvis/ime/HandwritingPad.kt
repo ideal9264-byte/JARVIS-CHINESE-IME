@@ -3,7 +3,6 @@ package com.jarvis.ime
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.view.MotionEvent
@@ -19,16 +18,6 @@ internal class HandwritingPad(context: Context, private val onCode: (String) -> 
         strokeJoin = Paint.Join.ROUND
         strokeCap = Paint.Cap.ROUND
     }
-    private val guide = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(214, 222, 235)
-        strokeWidth = density
-        pathEffect = DashPathEffect(floatArrayOf(5 * density, 4 * density), 0f)
-    }
-    private val hint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(115, 130, 151)
-        textSize = 16f * density
-        textAlign = Paint.Align.CENTER
-    }
     private val paths = ArrayList<Path>()
     private val code = StringBuilder()
     private var inProgress: Path? = null
@@ -40,13 +29,6 @@ internal class HandwritingPad(context: Context, private val onCode: (String) -> 
     }
 
     override fun onDraw(canvas: Canvas) {
-        val x = width / 2f
-        val y = height / 2f
-        canvas.drawLine(x, 0f, x, height.toFloat(), guide)
-        canvas.drawLine(0f, y, width.toFloat(), y, guide)
-        if (paths.isEmpty() && inProgress == null) {
-            canvas.drawText("按笔顺写一个字", x, y - (hint.ascent() + hint.descent()) / 2, hint)
-        }
         paths.forEach { canvas.drawPath(it, ink) }
         inProgress?.let { canvas.drawPath(it, ink) }
     }

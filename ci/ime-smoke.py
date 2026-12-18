@@ -42,7 +42,7 @@ offset = len(raw) - w * h * 4
 assert offset in (12, 16), offset
 density = 420 / 160
 step = int(55 * density)
-inset = int(4 * density)
+inset = int(3 * density)
 
 def x_at(fraction):
     return round(inset + fraction * (w - 2 * inset))
@@ -72,10 +72,10 @@ def letter(c):
             continue
         i = labels.index(c) + .5
         if row == 1:
-            pad = int(15 * density)
+            pad = (w - 2 * inset) / 20
             tap(inset + pad + (w - 2 * inset - 2 * pad) * i / 9, first + step)
         else:
-            press(i / 10 if row == 0 else (i + 1.4) / 9.8, row)
+            press(i / 10 if row == 0 else (i + 1.5) / 10, row)
         return
 
 for c in "nihao":
@@ -115,7 +115,7 @@ time.sleep(.4)
 # Enter handwriting via its toolbar icon. Draw a horizontal, then a vertical.
 tap(x_at(4.5 / 8), first - 50 * density)
 time.sleep(1)
-mid = round(first + step * 1.75)
+mid = round(first + step * 1.05)
 sh("input", "swipe", 265, mid, 640, mid, 220)
 sh("input", "swipe", 454, mid - 145, 454, mid + 145, 220)
 # On a cold AVD the stroke asset is opened asynchronously. Wait for the
@@ -123,21 +123,54 @@ sh("input", "swipe", 454, mid - 145, 454, mid + 145, 220)
 deadline = time.monotonic() + 15
 while time.monotonic() < deadline:
     raw = adb("exec-out", "screencap")
-    if white(x_at(.032), first - round(31 * density)):
+    if white(x_at(.032), first - round(42 * density)):
         break
     time.sleep(.25)
 else:
     raise AssertionError("Stroke candidates did not become visible")
 time.sleep(.15)
 shot("handwriting")
-tap(x_at(.05), first - 22 * density)
+tap(x_at(.05), first - 42 * density)
 time.sleep(.25)
-tap(x_at(.92), first + step * 3)
+tap(x_at(.08), first + step * 3)
 time.sleep(.35)
+shot("mixed-result")
+# Actual keystrokes, no clipboard and no ACTION_SET_TEXT.
+for seq in ("zheshi", "sha", "srf", "donglema", "ok", "shawanyi"):
+    for c in seq:
+        letter(c)
+    if seq in ("sha", "srf", "shawanyi"):
+        time.sleep(.33)
+        shot("compose-" + seq)
+    if seq == "sha":
+        tap(x_at(.05), first - 44 * density)
+    else:
+        press(.49, 3)
+time.sleep(.45)
 shot("result")
+# Exercise the two menu pages, their back targets and the toolbar carousel.
+bar_y = first - round(56 * density)
+def menu():
+    tap(x_at(.06), bar_y)
+    time.sleep(.4)
+menu()
+shot("menu")
+sh("input", "swipe", 855, first+step, 138, first+step, 260)
+time.sleep(.45)
+shot("second-page")
+menu()
+sh("input", "swipe", 824, bar_y, 171, bar_y, 325)
+time.sleep(.65)
+shot("rail")
+tap(x_at(.805), bar_y)
+time.sleep(.5)
+shot("layouts")
+menu()
+time.sleep(.35)
+shot("back")
 sh("input", "keyevent", "BACK")
 time.sleep(.5)
 actual = field().get("text")
-assert actual == "你好ab12中国你好十", repr(actual)
+assert actual == "你好ab12中国你好十这是啥输入法懂了吗OK啥玩意", repr(actual)
 assert "Offline dictionary load failed" not in sh("logcat", "-d", "-s", "JarvisIME")
 print("Installed APK, selected IME and typed:", actual)

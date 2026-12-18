@@ -137,6 +137,8 @@ internal object PinyinDisplay {
         安装包 an zhuang bao
         剪贴板 jian tie ban
     """
+    private val mixedKeys = HashSet<String>()
+    fun abbreviation(key: String) = key in mixedKeys || key == "sh" || key == "ch" || key == "zh"
     val phrases: Map<String,List<String>> = buildMap<String,MutableList<String>> {
         for (line in chat.trimIndent().lines()) {
             val tokens = line.trim().split(' ')
@@ -146,6 +148,7 @@ internal object PinyinDisplay {
                     for ((i, part) in parts.withIndex()) append(if (mask and (1 shl i) == 0) part else part.take(1))
                 }
                 if (mask != 0 && (key in syllables || key in prefixes || key in literals)) continue
+                if (mask != 0) mixedKeys.add(key)
                 val dest = getOrPut(key) { ArrayList() }
                 if (tokens.first() !in dest) dest.add(tokens.first())
             }

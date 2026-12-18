@@ -1548,11 +1548,11 @@ class JarvisImeService : InputMethodService() {
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(35, 39, 47))
         }
-        keyArea.addView(strokeLabel, LinearLayout.LayoutParams(-1, dp(28)))
+        keyArea.addView(strokeLabel, LinearLayout.LayoutParams(-1, dp(18)))
         val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         strokeChoices = makeRow()
         scroll.addView(strokeChoices)
-        keyArea.addView(scroll, LinearLayout.LayoutParams(-1, dp(46)))
+        keyArea.addView(scroll, LinearLayout.LayoutParams(-1, dp(57) - dp(18)))
         if (strokeIndex == null && !loadingStrokes && !strokeWorker.isShutdown) {
             loadingStrokes = true
             strokeLoadFailed = false
@@ -1580,21 +1580,12 @@ class JarvisImeService : InputMethodService() {
             }
         }
         ink = pad
-        pad.background = rounded(Color.WHITE, 12)
-        val height = dp((keyHeight + 6) * 4 - 28)
-        row.addView(pad, LinearLayout.LayoutParams(0, height, 1f).apply { marginEnd = dp(5) })
-        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fun control(name: String, click: () -> Unit) {
-            column.addView(tool(name, click), LinearLayout.LayoutParams(-1, 0, 1f).apply {
-                topMargin = dp(2)
-                bottomMargin = dp(2)
-            })
-        }
-        control("撤销") { pad.undo() }
-        control("清空") { pad.clear() }
-        control("⌫") { if (strokeCode.isNotEmpty()) pad.undo() else deleteCharacter() }
-        control("拼音") { switchPanel(0) }
-        row.addView(column, LinearLayout.LayoutParams(dp(66), height))
+        keyArea.addView(pad, LinearLayout.LayoutParams(-1, 3 * dp(keyHeight+6)))
+        addKey(row, "←", 1.9f) { switchPanel(0) }.contentDescription = "返回拼音"
+        addKey(row, "重输", 1.3f) { pad.clear() }
+        addSpace(row, 3.7f)
+        addKey(row, "⌫", 1.25f) { if (strokeCode.isNotEmpty()) pad.undo() else deleteCharacter() }
+        addKey(row, "换行", 1.85f, true) { handleEnter() }
         keyArea.addView(row)
         updateStrokeChoices()
     }
@@ -1634,7 +1625,7 @@ class JarvisImeService : InputMethodService() {
         strokeSearch?.cancel(true)
         strokeLabel.text = when {
             strokeLoadFailed -> "未能打开本地笔画词库"
-            query.isEmpty() && panel == 14 -> "手写找字 · 横、竖、撇、点、折"
+            query.isEmpty() && panel == 14 -> ""
             query.isEmpty() -> "按笔顺输入横、竖、撇、点、折"
             else -> query.map { when (it) {
                 'h' -> "一"; 's' -> "丨"; 'p' -> "丿"; 'n' -> "丶"; else -> "折"
@@ -1676,7 +1667,7 @@ class JarvisImeService : InputMethodService() {
                                 updateStrokeChoices()
                             }
                         }
-                        strokeChoices.addView(this, LinearLayout.LayoutParams(dp(44), dp(42)).apply { marginEnd = dp(3) })
+                        strokeChoices.addView(this, LinearLayout.LayoutParams(dp(44), dp(36)).apply { marginEnd = dp(3) })
                     }
                     cell.tag = candidates[i]
                     cell.updateLabel(convert(candidates[i]))
@@ -1839,79 +1830,117 @@ class JarvisImeService : InputMethodService() {
         renderKeyboard()
     }
 
-    private fun renderPhrases() {
-        header("常用语")
-        val tabs = makeRow()
-        addKey(tabs, "剪贴板") { switchPanel(5) }
-        addKey(tabs, "✓ 常用语") { }
-        addKey(tabs, "＋", .65f) { addPhraseFromSelection() }
-        keyArea.addView(tabs)
-        simpleAction("添加选中的文字或当前剪贴板") { addPhraseFromSelection() }
-        val scroll = ScrollView(this)
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        phrases.forEach { phrase ->
-            val item = tool(phrase) { typeSymbol(phrase); switchPanel(0) }
-            item.setOnLongClickListener {
-                phrases.remove(phrase); savePhrases(); renderKeyboard(); true
-            }
-            box.addView(item, LinearLayout.LayoutParams(-1, dp(40)).apply { bottomMargin = dp(4) })
+    private var listTools = false
+    private fun renderPhrases() = renderSnippets(true)
+    private fun renderClipboard() = renderSnippets(false)
+    private fun renderSnippets(saved: Boolean) {
+        val row = FrameLayout(this)
+        val left = iconButton("返回") { listTools = false; switchPanel(0) }
+        row.addView(left, FrameLayout.LayoutParams(dp(44), -1, Gravity.START))
+        val tabs = makeRow().apply {
+            background = rounded(Color.rgb(210,212,215), 20)
+            setPadding(dp(2),dp(2),dp(2),dp(2))
         }
-        scroll.addView(box)
-        keyArea.addView(scroll, LinearLayout.LayoutParams(-1, dp(155)))
-    }
+        listOf("剪贴板", "常用语").forEachIndexed { i, title ->
+            val tab = tool(title) { listTools = false; switchPanel(if (i == 0) 5 else 8) }
+            tab.setTextColor(INK)
+            tab.textSize = 13f
+            tab.typeface = Typeface.DEFAULT_BOLD
+            if ((i == 1) != saved) tab.background = null
+            tabs.addView(tab, LinearLayout.LayoutParams(dp(60), -1))
+        }
+        row.addView(tabs, FrameLayout.LayoutParams(-2, dp(30), Gravity.CENTER))
+        val actions = makeRow()
+        actions.addView(iconButton("列表") { listTools = !listTools; renderKeyboard() },
+            LinearLayout.LayoutParams(dp(38), -1))
+        if (saved) actions.addView(iconButton("添加") { addPhraseFromSelection() },
+            LinearLayout.LayoutParams(dp(38), -1))
+        row.addView(actions, FrameLayout.LayoutParams(-2, -1, Gravity.END))
+        keyArea.addView(row, LinearLayout.LayoutParams(-1,dp(57)))
 
-    private fun renderClipboard() {
-        header("剪贴板")
-        if (privateField()) {
-            simpleAction("隐私输入框已禁用剪贴板历史") { switchPanel(0) }
-            return
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(7), dp(4), dp(7), dp(8))
         }
-        pruneClips()
-        val nav = makeRow()
-        addKey(nav, "✓ 剪贴板") { }
-        addKey(nav, "常用语") { switchPanel(8) }
-        keyArea.addView(nav)
-        val tabs = makeRow()
-        addKey(tabs, if (clipboardTab) "历史" else "✓历史") { clipboardTab = false; renderKeyboard() }
-        addKey(tabs, if (clipboardTab) "✓收藏" else "收藏") { clipboardTab = true; renderKeyboard() }
-        addKey(tabs, "清除") { clips.removeAll { !it.pinned }; saveClips(); renderKeyboard() }
-        keyArea.addView(tabs)
-        val scroll = ScrollView(this)
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        box.addView(tool("历史记录：" + if (clipboardHistory) "开启（24小时）" else "关闭（点此启用）") {
-            clipboardHistory = !clipboardHistory
-            if (!clipboardHistory) { clips.removeAll { !it.pinned }; saveClips() }
-            saveSettings()
-            startClipboardWatch()
-            if (!clipboardHistory) visibleClipboard = captureClip()
-            renderKeyboard()
-        }, LinearLayout.LayoutParams(-1, dp(34)))
-        val now = visibleClipboard
-        if (!clipboardTab && !clipboardHistory && !now.isNullOrEmpty()) {
-            box.addView(tool("当前： " + now.take(100)) { typeSymbol(now); switchPanel(0) },
-                LinearLayout.LayoutParams(-1, dp(40)))
-        }
-        clips.filter { !clipboardTab || it.pinned }.toList().forEach { item ->
-            val row = makeRow()
-            val v = tool(item.text.take(180)) { typeSymbol(item.text); switchPanel(0) }.apply {
-                setSingleLine(false)
-                maxLines = 2
-                ellipsize = android.text.TextUtils.TruncateAt.END
+        fun entry(value: String, paste: () -> Unit, pin: (() -> Unit)? = null, pinned: Boolean = false, remove: (() -> Unit)? = null) {
+            val line = makeRow().apply { background = rounded(0xfffefefe.toInt(), 12) }
+            val label = tool(value.take(180), paste).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), 0, dp(6), 0)
+                setSingleLine(true)
+                textSize = 14f
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setTextColor(INK)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                background = keyBackground(0xfffefefe.toInt(),12)
+                setPadding(dp(11),0,dp(3),0)
             }
-            row.addView(v, LinearLayout.LayoutParams(0, dp(40), 1f))
-            row.addView(tool(if (item.pinned) "★" else "☆") {
-                val i = clips.indexOf(item)
-                if (i >= 0) clips[i] = item.copy(pinned = !item.pinned)
-                saveClips(); renderKeyboard()
-            }, LinearLayout.LayoutParams(dp(38), dp(40)))
-            row.addView(tool("×") { clips.remove(item); if (visibleClipboard == item.text) visibleClipboard = null; saveClips(); renderKeyboard() },
-                LinearLayout.LayoutParams(dp(34), dp(40)))
-            box.addView(row)
+            line.addView(label, LinearLayout.LayoutParams(0,-1,1f))
+            fun control(name:String, action:()->Unit) {
+                line.addView(tool(name,action).apply {
+                    background = null
+                    textSize = 18f
+                    setTextColor(if (name == "★") ACCENT else MUTED)
+                },LinearLayout.LayoutParams(dp(36), -1))
+            }
+            if (remove != null) {
+                if (listTools) {
+                    if (pin != null) control(if (pinned) "★" else "☆",pin)
+                    control("×", remove)
+                } else control("⋮") { listTools = true; renderKeyboard() }
+            }
+            box.addView(line, LinearLayout.LayoutParams(-1,dp(42)).apply { bottomMargin = dp(6) })
+        }
+        fun paste(value: String) {
+            typeSymbol(value); listTools = false; switchPanel(0)
+        }
+        if (saved) {
+            for (phrase in phrases) entry(phrase, { paste(phrase) }, remove = {
+                phrases.remove(phrase); savePhrases(); renderKeyboard()
+            })
+            if (phrases.isEmpty()) entry("点右上角的加号保存选中文字", { addPhraseFromSelection() })
+        } else if (privateField()) {
+            entry("隐私输入框已禁用剪贴板历史", { switchPanel(0) })
+        } else {
+            pruneClips()
+            if (listTools || !clipboardHistory) entry(
+                if (clipboardHistory) "关闭历史记录并清除未收藏内容" else "开启历史记录，未收藏的内容保留 24 小时",
+                {
+                    clipboardHistory = !clipboardHistory
+                    if (!clipboardHistory) { clips.removeAll { !it.pinned }; saveClips() }
+                    saveSettings()
+                    startClipboardWatch()
+                    if (!clipboardHistory) visibleClipboard = captureClip()
+                    renderKeyboard()
+                })
+            if (listTools) {
+                entry(if (clipboardTab) "查看全部" else "仅看收藏", { clipboardTab = !clipboardTab; renderKeyboard() })
+                entry("清除未收藏内容", { clips.removeAll { !it.pinned }; saveClips(); renderKeyboard() })
+            }
+            val now = visibleClipboard
+            if (!clipboardTab && !clipboardHistory && !now.isNullOrEmpty()) {
+                entry(now, { paste(now) })
+            }
+            for (item in clips.filter { !clipboardTab || it.pinned }) {
+                entry(item.text, { paste(item.text) }, {
+                    val i = clips.indexOf(item)
+                    if (i >= 0) {
+                        clips[i] = item.copy(pinned = !item.pinned)
+                        pruneClips()
+                        saveClips()
+                        renderKeyboard()
+                    }
+                }, item.pinned, {
+                    clips.remove(item)
+                    if (visibleClipboard == item.text) visibleClipboard = null
+                    saveClips()
+                    renderKeyboard()
+                })
+            }
+            if (box.childCount == 0) entry("暂时没有记录，点右上角管理剪贴板", { listTools = true; renderKeyboard() })
         }
         scroll.addView(box)
-        keyArea.addView(scroll, LinearLayout.LayoutParams(-1, dp(140)))
+        keyArea.addView(scroll, LinearLayout.LayoutParams(-1,deckHeight()-dp(57)))
     }
 
     private fun typeCharacter(ch: Char) {
@@ -2032,7 +2061,8 @@ class JarvisImeService : InputMethodService() {
                 .map { PinyinComposer.Choice(it, query.length) } + PinyinComposer.Choice(query, query.length)
         }
         fun lookupWords(key: String, exact: Boolean): List<String> {
-            val local = if (exact && key.length == 1 && key[0] !in "aoe") null else basicWords[key]
+            val local = if (exact && ((key.length == 1 && key[0] !in "aoe") ||
+                (key != query && PinyinDisplay.abbreviation(key)))) null else basicWords[key]
             val user = imported[key]
             val bundled = (if (exact) dictionary?.findExact(key) else dictionary?.find(key)).orEmpty()
             return prioritize(if (local == null && user == null) bundled

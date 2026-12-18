@@ -36,7 +36,7 @@ public final class KeyboardSmoke extends Instrumentation {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
             startActivitySync(intent);
             tap(editor(null));
-            require("Q", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
+            verifyVisibleKeyboardAndEditor();
             if (select("展开候选", AccessibilityWindowInfo.TYPE_INPUT_METHOD) != null)
                 throw new AssertionError("Idle keyboard showed candidates");
             letters("WODEGE");
@@ -50,13 +50,37 @@ public final class KeyboardSmoke extends Instrumentation {
             key("展开候选"); key("收起候选"); key("你好");
             String expected = "我的哥这是啥ab12你好";
             editor(expected);
+            capture("verified-editor.png");
             results.putString("stream", "\nVerified real Android keyboard taps: " + expected + "\n");
             finish(Activity.RESULT_OK, results);
         } catch (Throwable failure) {
             results.putString("stream", "\nIME smoke failure: " + android.util.Log.getStackTraceString(failure)
-                + "\nVisible test app/IME labels: " + visibleLabels() + "\n");
+                + "\nTouch trace: " + tapTrace + "\nVisible test app/IME labels: " + visibleLabels() + "\n");
             capture("failure-live.png");
             finish(Activity.RESULT_CANCELED, results);
+        }
+    }
+
+    private void verifyVisibleKeyboardAndEditor() {
+        int ime = AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+        Rect q = require("Q", ime);
+        Rect p = require("P", ime);
+        Rect field = editor(null);
+        if (field.bottom > q.top)
+            throw new AssertionError("Keyboard covers the editor: field " + field + ", keys " + q);
+        android.graphics.Bitmap shot = browser.takeScreenshot();
+        if (shot == null) throw new AssertionError("Can't verify rendered keys");
+        try {
+            for (Rect bounds : new Rect[]{q, p}) {
+                int x = bounds.left + bounds.width() / 4;
+                int y = bounds.top + bounds.height() / 2;
+                int rgb = shot.getPixel(x, y);
+                if (android.graphics.Color.red(rgb) < 240 || android.graphics.Color.green(rgb) < 240 ||
+                    android.graphics.Color.blue(rgb) < 240)
+                    throw new AssertionError("Blank or obscured key cap at " + bounds + ": 0x" + Integer.toHexString(rgb));
+            }
+        } finally {
+            shot.recycle();
         }
     }
 

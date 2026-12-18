@@ -22,6 +22,11 @@ internal class KeySurface(context: Context, private val unit: Float, private val
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
+    init {
+        // Key caps are rendered by onDraw, not by the TextView theme.
+        setBackgroundColor(Color.TRANSPARENT)
+        setWillNotDraw(false)
+    }
     var accent = false
     var latin = false
     var side = 0
@@ -140,6 +145,14 @@ internal class KeyPreview(context: Context, private val u: Float) : View(context
     private val outline = Path()
     private var letter: String? = null
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        // This decoration must not set the size of the wrap-content IME.
+        // FrameLayout measures MATCH_PARENT on a second pass after the board.
+        fun exactOrZero(spec: Int): Int =
+            if (MeasureSpec.getMode(spec) == MeasureSpec.EXACTLY) MeasureSpec.getSize(spec) else 0
+        setMeasuredDimension(exactOrZero(widthSpec), exactOrZero(heightSpec))
+    }
 
     private fun clearLetter() {
         if (letter == null) return

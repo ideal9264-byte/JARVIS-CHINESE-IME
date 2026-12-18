@@ -16,6 +16,7 @@ import android.view.accessibility.AccessibilityWindowInfo;
 public final class KeyboardSmoke extends Instrumentation {
     private UiAutomation browser;
     private String pkg;
+    private final StringBuilder tapTrace = new StringBuilder();
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
@@ -39,7 +40,7 @@ public final class KeyboardSmoke extends Instrumentation {
             if (select("展开候选", AccessibilityWindowInfo.TYPE_INPUT_METHOD) != null)
                 throw new AssertionError("Idle keyboard showed candidates");
             letters("WODEGE");
-            key("我的");
+            stagePrefix();
             require("我的ge", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
             key("哥");
             letters("ZHESHISHA"); key("这是啥");
@@ -54,7 +55,43 @@ public final class KeyboardSmoke extends Instrumentation {
         } catch (Throwable failure) {
             results.putString("stream", "\nIME smoke failure: " + android.util.Log.getStackTraceString(failure)
                 + "\nVisible test app/IME labels: " + visibleLabels() + "\n");
+            capture("failure-live.png");
             finish(Activity.RESULT_CANCELED, results);
+        }
+    }
+
+    private void stagePrefix() {
+        final int ime = AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+        Rect candidate = require("我的", ime);
+        // Confirm the candidate's screen coordinates after the decoder's first
+        // accessibility/layout event, not while the row is still moving.
+        long deadline = SystemClock.uptimeMillis() + 2500;
+        do {
+            Rect previous = candidate;
+            SystemClock.sleep(115);
+            candidate = require("我的", ime);
+            if (previous.equals(candidate)) break;
+        } while (SystemClock.uptimeMillis() < deadline);
+        tapTrace.append("prefix bound before tap: ").append(candidate).append("; ");
+        capture("prefix-before.png");
+        candidate = require("我的", ime);
+        tapTrace.append("prefix bound at tap: ").append(candidate).append("; ");
+        tap(candidate);
+        SystemClock.sleep(260);
+        tapTrace.append("prefix labels after tap: ").append(visibleLabels()).append("; ");
+        capture("prefix-after.png");
+    }
+
+    private void capture(String name) {
+        if (browser == null) return;
+        android.graphics.Bitmap shot = browser.takeScreenshot();
+        if (shot == null) return;
+        try (java.io.FileOutputStream file = getTargetContext().openFileOutput(name, 0)) {
+            shot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, file);
+        } catch (Exception ex) {
+            tapTrace.append("capture: ").append(ex.getClass().getSimpleName()).append("; ");
+        } finally {
+            shot.recycle();
         }
     }
 
@@ -142,7 +179,9 @@ public final class KeyboardSmoke extends Instrumentation {
     }
 
     private void key(String label) {
-        tap(require(label, AccessibilityWindowInfo.TYPE_INPUT_METHOD));
+        Rect bounds = require(label, AccessibilityWindowInfo.TYPE_INPUT_METHOD);
+        tapTrace.append(label).append("=").append(bounds).append("; ");
+        tap(bounds);
     }
 
     private void letters(String word) {

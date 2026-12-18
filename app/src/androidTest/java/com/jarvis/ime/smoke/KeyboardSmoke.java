@@ -219,7 +219,7 @@ public final class KeyboardSmoke extends Instrumentation {
     private Rect scan(AccessibilityNodeInfo node, String label, boolean editor) {
         if (node == null) return null;
         try {
-            if (node.isVisibleToUser() && equalsTo(node.getPackageName(), pkg)) {
+            if (node.isVisibleToUser() && node.isEnabled() && equalsTo(node.getPackageName(), pkg)) {
                 boolean match = editor
                     ? equalsTo(node.getClassName(), "android.widget.EditText") &&
                         (label == null || equalsTo(node.getText(), label))

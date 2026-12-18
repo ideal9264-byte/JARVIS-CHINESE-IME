@@ -126,4 +126,63 @@ class KeyboardViewTest {
         tap("a"); tap(",")
         assertEquals("a,", text())
     }
+
+    private fun awaitUi(condition: () -> Boolean) {
+        val until = System.nanoTime() + 6_000_000_000L
+        do {
+            Thread.sleep(8)
+            shadowOf(Looper.getMainLooper()).idle()
+            if (condition()) return
+        } while (System.nanoTime() < until)
+        fail("No matching UI result before timeout")
+    }
+
+    @Test fun splitPinyinAndOpenCandidatesWithoutLosingTheEditor() {
+        tap("N"); tap("I"); tap("分词"); tap("H"); tap("A"); tap("O")
+        assertEquals("ni'hao", text())
+        awaitUi { visible().filterIsInstance<TextView>().any { it.text.toString() == "你好" } }
+        visible().first { it.contentDescription == "展开候选" }.performClick()
+        assertTrue(visible().any { it is android.widget.GridView })
+        visible().first { it.contentDescription == "收起候选" }.performClick()
+        tap("空格")
+        awaitUi { text() == "你好" }
+        assertTrue(visible().none { it is android.widget.GridView })
+    }
+
+    @Test fun delayedCandidateRefreshNeverCommitsAReboundCell() {
+        tap("N"); tap("I")
+        awaitUi { visible().filterIsInstance<TextView>().any { it.text.toString() == "你" } }
+        val original = key("你")
+        touch(original, MotionEvent.ACTION_DOWN)
+        tap("H"); tap("A"); tap("O")
+        awaitUi { visible().filterIsInstance<TextView>().any { it.text.toString() == "你好" } }
+        touch(original, MotionEvent.ACTION_UP)
+        assertEquals("nihao", text())
+        tap("你好")
+        assertEquals("你好", text())
+    }
+
+    @Test fun penStrokesUndoClearAndReturnToLetters() {
+        visible().first { it.contentDescription == "手写找字" }.performClick()
+        val pad = visible().filterIsInstance<HandwritingPad>().first()
+        root.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+        fun trace(horizontal: Boolean) {
+            val t = SystemClock.uptimeMillis()
+            for (i in 0..1) {
+                val x = pad.width * if (horizontal) .15f + i * .7f else .5f
+                val y = pad.height * if (horizontal) .5f else .15f + i * .7f
+                val event = MotionEvent.obtain(t, t + i * 90L, if (i == 0) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_UP, x, y, 0)
+                try { pad.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+        }
+        trace(true); trace(false); tap("撤销"); trace(false)
+        awaitUi { visible().filterIsInstance<TextView>().any { it.text.toString() == "十" } }
+        tap("十")
+        assertEquals("十", text())
+        trace(true); tap("清空"); tap("拼音")
+        tap("N"); tap("I"); tap("空格")
+        awaitUi { text() == "十你" }
+    }
 }

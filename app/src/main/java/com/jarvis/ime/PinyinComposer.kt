@@ -267,6 +267,7 @@ class PinyinComposer(
     fun choices(raw: String, count: Int = 60): List<Choice> {
         val key = raw.lowercase(Locale.ROOT).take(80)
         if (key.isBlank()) return emptyList()
+        if (key.contains("'")) return segmented(key, count)
         // A short exact syllable does not need sentence segmentation or typo search.
         if (key.length <= 2) {
             val full = exactLookup(key)
@@ -380,6 +381,39 @@ class PinyinComposer(
         }
         return result.asSequence().distinctBy { it.text to it.consumed }
             .take((count - 1).coerceAtLeast(0)).toList() + Choice(key, key.length)
+    }
+
+    /** A user-entered apostrophe forces a syllable boundary. Never reinterpret
+     * the two sides as one syllable. Retain prefix choices and the literal key.
+     */
+    private fun segmented(key: String, count: Int): List<Choice> {
+        val parts = key.trimEnd(39.toChar()).split(39.toChar())
+        if (parts.any { it.isEmpty() }) return listOf(Choice(key, key.length))
+        data class Piece(val text: String, val score: Int)
+        var best = listOf(Piece("", 0))
+        val prefixes = ArrayList<Choice>()
+        var offset = 0
+        for (part in parts) {
+            if (Thread.currentThread().isInterrupted) return emptyList()
+            val choices = choices(part, 20)
+            if (offset == 0 && parts.size > 1) {
+                choices.filter { it.text != part && it.consumed == part.length }.take(6)
+                    .forEach { prefixes.add(Choice(it.text, part.length + 1)) }
+            }
+            val full = choices.filter { it.consumed == part.length && it.text != part }.take(8)
+                .ifEmpty { listOf(Choice(part, part.length)) }
+            val next = ArrayList<Piece>()
+            for (prefix in best) for ((rank, word) in full.withIndex()) {
+                val text = prefix.text + word.text
+                val score = prefix.score - rank * 5 +
+                    if (prefix.text.isEmpty()) 0 else frequency(text)
+                next.add(Piece(text, score))
+            }
+            best = next.sortedByDescending { it.score }.distinctBy { it.text }.take(12)
+            offset += part.length + 1
+        }
+        return (best.map { Choice(it.text, key.length) } + prefixes)
+            .filter { it.text != key }.distinct().take((count - 1).coerceAtLeast(0)) + Choice(key, key.length)
     }
 
     private fun repairSentence(key: String, lookupExact: (String) -> List<String>): List<Choice> {

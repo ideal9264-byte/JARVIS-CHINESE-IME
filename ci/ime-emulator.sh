@@ -3,6 +3,7 @@
 set -euo pipefail
 : "${GITHUB_ACTIONS:?This smoke test requires a disposable Actions runner}"
 apk=app/build/outputs/apk/debug/app-debug.apk
+sha256sum "$apk"
 tools=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -1)
 "$tools/apksigner" verify --verbose "$apk"
 "$tools/aapt" dump badging "$apk" | head -n 1 || true

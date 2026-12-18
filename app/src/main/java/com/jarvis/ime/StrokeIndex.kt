@@ -1,17 +1,42 @@
 package com.jarvis.ime
 
 import java.io.Reader
+import java.util.PriorityQueue
 
-/** Offline five-stroke lookup; original Rime data remains a separate asset. */
+/** Codes are sorted once. Each gesture visits just its contiguous prefix range. */
 class StrokeIndex private constructor(private val rows: List<Pair<String, String>>) {
+    private data class Hit(val word: String, val rank: Int, val length: Int)
+    private val order = compareByDescending<Hit> { it.rank }.thenBy { it.length }.thenBy { it.word }
+
     fun find(code: String, weight: (String) -> Int = { 0 }): List<String> {
         if (code.isEmpty() || code.length > 48 || code.any { it !in "hspnz" }) return emptyList()
-        fun rank(entry: Pair<String, String>): Int =
-            (if (entry.first == code) 1000 else 0) + weight(entry.second) * 5 - entry.first.length
-        return rows.asSequence().filter { it.first.startsWith(code) }
-            .sortedWith(compareByDescending<Pair<String, String>> { rank(it) }
-                .thenBy { it.first.length }.thenBy { it.second })
-            .map { it.second }.distinct().take(80).toList()
+        var lo = 0
+        var hi = rows.size
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (rows[mid].first < code) lo = mid + 1 else hi = mid
+        }
+        val best = PriorityQueue<Hit>(80, order.reversed())
+        val byWord = HashMap<String, Hit>()
+        for (i in lo until rows.size) {
+            if (i % 256 == 0 && Thread.currentThread().isInterrupted) return emptyList()
+            val (strokes, word) = rows[i]
+            if (!strokes.startsWith(code)) break
+            val rank = (if (strokes == code) 1000 else 0) + weight(word) * 5 - strokes.length
+            if (best.size == 80 && rank < best.peek()!!.rank) continue
+            val hit = Hit(word, rank, strokes.length)
+            val previous = byWord[word]
+            if (previous != null) {
+                if (order.compare(hit, previous) >= 0) continue
+                best.remove(previous)
+            } else if (best.size == 80) {
+                if (order.compare(hit, best.peek()) >= 0) continue
+                byWord.remove(best.remove().word)
+            }
+            best.add(hit)
+            byWord[word] = hit
+        }
+        return best.sortedWith(order).map { it.word }
     }
 
     companion object {
@@ -23,8 +48,9 @@ class StrokeIndex private constructor(private val rows: List<Pair<String, String
                     val code = fields.getOrNull(1)?.trim().orEmpty()
                     if (word.isBlank() || word.codePointCount(0, word.length) != 1 ||
                         code.isEmpty() || code.any { it !in "hspnz" }) null else code to word
-                }.toList()
+                }.toMutableList()
             }
+            rows.sortBy { it.first }
             return StrokeIndex(rows)
         }
     }

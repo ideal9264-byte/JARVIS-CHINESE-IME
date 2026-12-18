@@ -17,8 +17,8 @@ android {
         manifestPlaceholders["imeName"] = "JARVIS 中文输入法"
         minSdk = 26
         targetSdk = 35
-        versionCode = 14
-        versionName = "2.3.1-dev"
+        versionCode = 15
+        versionName = "2.3.2-dev"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 

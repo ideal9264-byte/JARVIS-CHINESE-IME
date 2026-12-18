@@ -9,6 +9,21 @@ permissions:
   contents: write
   actions: read
 jobs:
+  correct-unverified-preview:
+    if: github.ref == 'refs/heads/ime-2.6'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Mark the previously published preview as unverified
+        run: |
+          set -euo pipefail
+          gh release edit v2.6.0-preview --prerelease --latest=false \
+            --title "JARVIS 中文输入法 2.6 旧预览（未通过打字验证）" \
+            --notes "请勿使用此预览包。Android 模拟器安装通过，但「我的」→「哥」实际输入测试失败；此前发布说明有误。新的下载包会在安装和打字验证都通过后单独发布。"
   # Retry infrastructure checks on an existing APK without re-signing it.
   verify-existing:
     if: startsWith(github.event.head_commit.message, '[retest ')
@@ -205,8 +220,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag=v2.6.0-preview
-          apk=JARVIS-IME-2.6.0-preview.apk
+          grep -Fxq 'Verified real Android keyboard taps: 我的哥这是啥ab12你好' build/ime-smoke/typing.txt
+          grep -Fxq 'INSTRUMENTATION_CODE: -1' build/ime-smoke/typing.txt
+          if grep -Fq 'IME smoke failure:' build/ime-smoke/typing.txt; then exit 1; fi
+          tag=v2.6.0-verified
+          apk=JARVIS-IME-2.6.0-verified.apk
           cp app/build/outputs/apk/debug/app-debug.apk "$apk"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
           sha256sum "$apk" > "$apk.sha256"
@@ -215,6 +233,6 @@ jobs:
               --title "JARVIS 中文输入法 2.6 预览版" \
               --notes "Android ARM64。已通过 Android 15 模拟器安装和键盘输入回归测试。支持与旧版共存；离线语音模型需单独下载。"
           fi
-          url=$(gh api "repos/$GH_REPO/releases/tags/$tag" --jq '.assets[] | select(.name == "JARVIS-IME-2.6.0-preview.apk") | .browser_download_url')
+          url=$(gh api "repos/$GH_REPO/releases/tags/$tag" --jq '.assets[] | select(.name == "JARVIS-IME-2.6.0-verified.apk") | .browser_download_url')
           curl -fLsS --retry 4 --retry-all-errors --max-time 80 "$url" -o downloaded.apk
           cmp "$apk" downloaded.apk

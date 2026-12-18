@@ -47,6 +47,7 @@ done
 test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
 test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 adb shell getprop ro.product.cpu.abilist
+sha256sum "$apk"
 adb install -r "$apk"
 adb shell input keyevent 82
 adb shell settings put global window_animation_scale 0
@@ -77,7 +78,7 @@ if [ ! -f "$test_apk" ]; then
   exit 1
 fi
 if ! adb install -r "$test_apk" ||
-   ! adb shell am instrument -w com.jarvis.ime.v26.preview.test/com.jarvis.ime.smoke.KeyboardSmoke | tee "$log"; then
+   ! adb shell am instrument -w -r com.jarvis.ime.v26.preview.test/com.jarvis.ime.smoke.KeyboardSmoke | tr -d '\\r' | tee "$log"; then
   capture_failure
   exit 1
 fi
@@ -88,4 +89,4 @@ if grep -Fq 'IME smoke failure:' "$log" ||
   capture_failure
   exit 1
 fi
-adb exec-out screencap -p >build/ime-smoke/result.png || true
+adb exec-out run-as com.jarvis.ime.v26.preview cat files/verified-editor.png >build/ime-smoke/result.png || rm -f build/ime-smoke/result.png

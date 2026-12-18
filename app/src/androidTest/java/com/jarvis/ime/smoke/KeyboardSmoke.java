@@ -39,7 +39,9 @@ public final class KeyboardSmoke extends Instrumentation {
             if (select("展开候选", AccessibilityWindowInfo.TYPE_INPUT_METHOD) != null)
                 throw new AssertionError("Idle keyboard showed candidates");
             letters("WODEGE");
-            key("我的"); key("哥");
+            key("我的");
+            require("我的ge", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
+            key("哥");
             letters("ZHESHISHA"); key("这是啥");
             key("切换到英文"); letters("ab");
             key("123"); key("1"); key("2"); key("返回");
@@ -50,8 +52,41 @@ public final class KeyboardSmoke extends Instrumentation {
             results.putString("stream", "\nVerified real Android keyboard taps: " + expected + "\n");
             finish(Activity.RESULT_OK, results);
         } catch (Throwable failure) {
-            results.putString("stream", "\nIME smoke failure: " + android.util.Log.getStackTraceString(failure));
+            results.putString("stream", "\nIME smoke failure: " + android.util.Log.getStackTraceString(failure)
+                + "\nVisible test app/IME labels: " + visibleLabels() + "\n");
             finish(Activity.RESULT_CANCELED, results);
+        }
+    }
+
+    private String visibleLabels() {
+        if (browser == null || pkg == null) return "(not connected)";
+        StringBuilder out = new StringBuilder();
+        try {
+            for (AccessibilityWindowInfo window : browser.getWindows()) {
+                if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION &&
+                    window.getType() != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue;
+                out.append(" window ").append(window.getType()).append(": ");
+                appendLabels(window.getRoot(), out);
+            }
+        } catch (RuntimeException ex) {
+            out.append(" (unavailable)");
+        }
+        return out.toString();
+    }
+
+    private void appendLabels(AccessibilityNodeInfo node, StringBuilder out) {
+        if (node == null) return;
+        try {
+            if (out.length() > 2800 || !node.isVisibleToUser()) return;
+            if (equalsTo(node.getPackageName(), pkg)) {
+                CharSequence label = node.getText();
+                if (label == null) label = node.getContentDescription();
+                if (label != null && label.length() > 0) out.append('[').append(label).append(']');
+            }
+            for (int i = 0; i < node.getChildCount() && out.length() <= 2800; i++)
+                appendLabels(node.getChild(i), out);
+        } finally {
+            node.recycle();
         }
     }
 

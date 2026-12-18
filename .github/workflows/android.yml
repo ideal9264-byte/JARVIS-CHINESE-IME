@@ -123,7 +123,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Build debug APK
-        run: gradle testDebugUnitTest assembleDebug assembleRelease
+        run: gradle testDebugUnitTest assembleDebug assembleDebugAndroidTest assembleRelease
       - name: Summarize automated quality results
         if: always()
         run: |

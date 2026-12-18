@@ -1,0 +1,137 @@
+package com.jarvis.ime.smoke;
+
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.app.UiAutomation;
+import android.content.Intent;
+import android.graphics.Rect;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+
+public final class KeyboardSmoke extends Instrumentation {
+    private UiAutomation browser;
+    private String pkg;
+
+    @Override public void onCreate(Bundle args) {
+        super.onCreate(args);
+        start();
+    }
+
+    @Override public void onStart() {
+        Bundle results = new Bundle();
+        try {
+            pkg = getTargetContext().getPackageName();
+            browser = getUiAutomation();
+            AccessibilityServiceInfo config = browser.getServiceInfo();
+            config.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            browser.setServiceInfo(config);
+            Intent intent = getTargetContext().getPackageManager().getLaunchIntentForPackage(pkg);
+            if (intent == null) throw new AssertionError("No launcher activity");
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            startActivitySync(intent);
+            tap(editor(null));
+            require("Q", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
+            if (select("展开候选", AccessibilityWindowInfo.TYPE_INPUT_METHOD) != null)
+                throw new AssertionError("Idle keyboard showed candidates");
+            letters("WODEGE");
+            key("我的"); key("哥");
+            letters("ZHESHISHA"); key("这是啥");
+            key("切换到英文"); letters("ab");
+            key("123"); key("1"); key("2"); key("返回");
+            key("切换到中文"); letters("NIHAO");
+            key("展开候选"); key("收起候选"); key("你好");
+            String expected = "我的哥这是啥ab12你好";
+            editor(expected);
+            results.putString("stream", "\nVerified real Android keyboard taps: " + expected + "\n");
+            finish(Activity.RESULT_OK, results);
+        } catch (Throwable failure) {
+            results.putString("stream", "\nIME smoke failure: " + android.util.Log.getStackTraceString(failure));
+            finish(Activity.RESULT_CANCELED, results);
+        }
+    }
+
+    private static boolean equalsTo(CharSequence value, String expected) {
+        return value != null && expected.contentEquals(value);
+    }
+
+    private Rect scan(AccessibilityNodeInfo node, String label, boolean editor) {
+        if (node == null) return null;
+        try {
+            if (node.isVisibleToUser() && equalsTo(node.getPackageName(), pkg)) {
+                boolean match = editor
+                    ? equalsTo(node.getClassName(), "android.widget.EditText") &&
+                        (label == null || equalsTo(node.getText(), label))
+                    : equalsTo(node.getText(), label) || equalsTo(node.getContentDescription(), label);
+                if (match) {
+                    Rect r = new Rect();
+                    node.getBoundsInScreen(r);
+                    if (!r.isEmpty()) return r;
+                }
+            }
+            for (int i = 0; i < node.getChildCount(); i++) {
+                Rect bounds = scan(node.getChild(i), label, editor);
+                if (bounds != null) return bounds;
+            }
+            return null;
+        } finally {
+            node.recycle();
+        }
+    }
+
+    private Rect select(String name, int type) {
+        for (AccessibilityWindowInfo window : browser.getWindows()) {
+            if (window.getType() != type) continue;
+            Rect bounds = scan(window.getRoot(), name, type == AccessibilityWindowInfo.TYPE_APPLICATION);
+            if (bounds != null) return bounds;
+        }
+        return null;
+    }
+
+    private Rect require(String name, int type) {
+        long deadline = SystemClock.uptimeMillis() + 15_000;
+        do {
+            Rect bounds = select(name, type);
+            if (bounds != null) return bounds;
+            SystemClock.sleep(125);
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError("Missing visible control in window " + type + ": " + name);
+    }
+
+    private Rect editor(String expected) {
+        return require(expected, AccessibilityWindowInfo.TYPE_APPLICATION);
+    }
+
+    private void key(String label) {
+        tap(require(label, AccessibilityWindowInfo.TYPE_INPUT_METHOD));
+    }
+
+    private void letters(String word) {
+        Rect[] centers = new Rect[word.length()];
+        for (int i = 0; i < word.length(); i++)
+            centers[i] = require(word.substring(i, i + 1), AccessibilityWindowInfo.TYPE_INPUT_METHOD);
+        for (Rect r : centers) tap(r);
+    }
+
+    private void tap(Rect r) {
+        long down = SystemClock.uptimeMillis();
+        send(down, MotionEvent.ACTION_DOWN, r);
+        send(down, MotionEvent.ACTION_UP, r);
+    }
+
+    private void send(long down, int action, Rect r) {
+        MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+            r.exactCenterX(), r.exactCenterY(), 0);
+        try {
+            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            if (!browser.injectInputEvent(event, true))
+                throw new AssertionError("Could not send touch");
+        } finally {
+            event.recycle();
+        }
+    }
+}

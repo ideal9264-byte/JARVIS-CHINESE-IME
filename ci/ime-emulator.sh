@@ -59,7 +59,18 @@ adb shell ime enable "$ime"
 adb shell ime set "$ime"
 adb shell am start -W -n com.jarvis.ime.v26.preview/com.jarvis.ime.MainActivity
 sleep 2
-python3 ci/ime-smoke.py || {
+test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+run_keystrokes() {
+  if [ -f "$test_apk" ]; then
+    adb install -r "$test_apk"
+    adb shell am instrument -w com.jarvis.ime.v26.preview.test/com.jarvis.ime.smoke.KeyboardSmoke | tee build/ime-smoke/typing.txt
+    grep -F "Verified real Android keyboard taps:" build/ime-smoke/typing.txt
+    adb exec-out screencap -p >build/ime-smoke/result.png
+  else
+    python3 ci/ime-smoke.py
+  fi
+}
+run_keystrokes || {
   adb exec-out screencap -p >build/ime-smoke/failure.png
   adb logcat -d -b crash | tail -100
   adb logcat -d -s JarvisIME | tail -50

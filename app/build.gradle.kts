@@ -18,6 +18,7 @@ android {
         manifestPlaceholders["imeName"] = "JARVIS 中文输入法 2.6"
         minSdk = 26
         targetSdk = 35
+        testInstrumentationRunner = "com.jarvis.ime.smoke.KeyboardSmoke"
         versionCode = 18
         versionName = "2.6.0"
         ndk { abiFilters += listOf("arm64-v8a") }

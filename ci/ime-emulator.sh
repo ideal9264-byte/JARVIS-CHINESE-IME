@@ -35,7 +35,10 @@ if [ ! -f "$ANDROID_AVD_HOME/ime_ci.ini" ]; then
 fi
 export ANDROID_SERIAL=emulator-5554
 adb start-server
-"$ANDROID_HOME/emulator/emulator" -avd ime_ci -port 5554 -no-window -no-audio -no-snapshot \
+audio=(-no-audio)
+# Keep the guest audio device for voice tests without forwarding the host mic.
+if [[ "${IME_VOICE_SMOKE:-0}" == 1 ]]; then audio=(); fi
+"$ANDROID_HOME/emulator/emulator" -avd ime_ci -port 5554 -no-window "${audio[@]}" -no-snapshot \
   -no-boot-anim -gpu swiftshader_indirect -accel on -cores 2 -memory 3072 >/tmp/ime-avd.log 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
@@ -92,6 +95,7 @@ fi
 adb exec-out run-as com.jarvis.ime.v27.preview cat files/verified-editor.png >build/ime-smoke/result.png || rm -f build/ime-smoke/result.png
 
 if [[ "${IME_VOICE_SMOKE:-0}" == 1 ]]; then
+  adb emu avd hostmicoff
   runner=com.jarvis.ime.v27.preview.test/com.jarvis.ime.smoke.KeyboardSmoke
   adb shell pm grant com.jarvis.ime.v27.preview android.permission.RECORD_AUDIO
   adb shell am instrument -w -r -e mode installVoice "$runner" | tr -d '\r' | tee build/ime-smoke/model-install.txt

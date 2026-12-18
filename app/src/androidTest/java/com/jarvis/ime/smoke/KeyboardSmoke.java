@@ -53,7 +53,10 @@ public final class KeyboardSmoke extends Instrumentation {
             String expected = "我的哥这是啥ab12你好请问";
             editor(expected);
             capture("verified-editor.png");
-            results.putString("stream", "\nVerified real Android keyboard taps: " + expected + "\n");
+            String continuousMetrics = verifyContinuousTyping(expected);
+            capture("verified-continuous-editor.png");
+            results.putString("stream", "\nVerified real Android keyboard taps: " + expected
+                + "\nVerified continuous typing, retyping and mode round trips: " + continuousMetrics + "\n");
             finish(Activity.RESULT_OK, results);
         } catch (Throwable failure) {
             results.putString("stream", "\nIME smoke failure: " + android.util.Log.getStackTraceString(failure)
@@ -61,6 +64,62 @@ public final class KeyboardSmoke extends Instrumentation {
             capture("failure-live.png");
             finish(Activity.RESULT_CANCELED, results);
         }
+    }
+
+    // Physical touch sequence, not direct text injection. Compare the entire editor
+    // after each round so wrong letters, duplicate commits and lost text all fail.
+    private String verifyContinuousTyping(String committed) {
+        int ime = AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+        java.util.ArrayList<Long> candidateMs = new java.util.ArrayList<>();
+        java.util.ArrayList<Long> switchMs = new java.util.ArrayList<>();
+        for (int round = 0; round < 3; round++) {
+            letters("WODEGE");
+            key("我的");
+            require("我的ge", ime);
+            key("哥");
+            editor(committed + "我的哥");
+            // Retract the extra last letter, then choose the intended phrase.
+            letters("KANHAOLEE");
+            key("删除");
+            long lastEdit = SystemClock.uptimeMillis();
+            awaitVisible("展开候选", ime);
+            Rect corrected = awaitVisible("看好了", ime);
+            candidateMs.add(SystemClock.uptimeMillis() - lastEdit);
+            tap(corrected);
+            letters("ZHECAISHI");
+            key("这才是");
+            letters("SRF");
+            key("输入法");
+            committed += "我的哥看好了这才是输入法";
+            editor(committed);
+
+            long switched = SystemClock.uptimeMillis();
+            key("切换到英文");
+            awaitVisible("切换到中文", ime);
+            switchMs.add(SystemClock.uptimeMillis() - switched);
+            letters("ab");
+            key("123");
+            key("1");
+            key("2");
+            key("返回");
+            switched = SystemClock.uptimeMillis();
+            key("切换到中文");
+            awaitVisible("切换到英文", ime);
+            switchMs.add(SystemClock.uptimeMillis() - switched);
+            committed += "ab12";
+            editor(committed);
+        }
+        return "rounds=3, candidate_visible_ms=" + candidateMs + ", switch_visible_ms=" + switchMs;
+    }
+
+    private Rect awaitVisible(String label, int type) {
+        long deadline = SystemClock.uptimeMillis() + 15_000;
+        do {
+            Rect bounds = select(label, type);
+            if (bounds != null) return bounds;
+            SystemClock.sleep(16);
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError("Missing after input: " + label);
     }
 
     private void verifyVisibleKeyboardAndEditor() {

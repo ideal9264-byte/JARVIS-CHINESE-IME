@@ -118,7 +118,17 @@ time.sleep(1)
 mid = round(first + step * 1.75)
 sh("input", "swipe", 265, mid, 640, mid, 220)
 sh("input", "swipe", 454, mid - 145, 454, mid + 145, 220)
-time.sleep(1.3)
+# On a cold AVD the stroke asset is opened asynchronously. Wait for the
+# first actual white candidate key on the grey strip, with a bounded timeout.
+deadline = time.monotonic() + 15
+while time.monotonic() < deadline:
+    raw = adb("exec-out", "screencap")
+    if white(x_at(.032), first - round(31 * density)):
+        break
+    time.sleep(.25)
+else:
+    raise AssertionError("Stroke candidates did not become visible")
+time.sleep(.15)
 shot("handwriting")
 tap(x_at(.05), first - 22 * density)
 time.sleep(.25)

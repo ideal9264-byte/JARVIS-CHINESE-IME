@@ -136,23 +136,29 @@ internal class KeySurface(context: Context, private val unit: Float, private val
 internal class KeyPreview(context: Context, private val u: Float) : View(context) {
     private val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 31f; textAlign = Paint.Align.CENTER }
     private val pos = Rect()
-    private val dismiss = Runnable { visibility = GONE }
+    private val dismiss = Runnable { clearLetter() }
     private val outline = Path()
-    private var letter = ""
-    init { visibility = GONE; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+    private var letter: String? = null
+    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+
+    private fun clearLetter() {
+        if (letter == null) return
+        letter = null
+        invalidate()
+    }
     fun show(key: View, value: String) {
         removeCallbacks(dismiss)
         key.getDrawingRect(pos)
         (parent as ViewGroup).offsetDescendantRectToMyCoords(key, pos)
         letter = value
-        visibility = VISIBLE
         invalidate()
     }
     fun hide(now: Boolean = false) {
         removeCallbacks(dismiss)
-        if (now) visibility = GONE else postDelayed(dismiss, 55L)
+        if (now) clearLetter() else if (letter != null) postDelayed(dismiss, 55L)
     }
     override fun onDraw(c: Canvas) {
+        val value = letter ?: return
         val left = (pos.centerX()/u).coerceIn(27f, maxOf(27f, width / u - 27f))
         val offset = pos.centerX() / u - left
         c.save()
@@ -169,7 +175,7 @@ internal class KeyPreview(context: Context, private val u: Float) : View(context
         brush.color = Color.WHITE; brush.style = Paint.Style.FILL
         c.drawPath(outline,brush)
         brush.color = INK
-        c.drawText(letter,0f,-18f,brush)
+        c.drawText(value,0f,-18f,brush)
         c.restore()
     }
 }

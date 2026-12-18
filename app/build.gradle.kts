@@ -10,15 +10,16 @@ plugins {
 android {
     namespace = "com.jarvis.ime"
     compileSdk = 35
+    buildToolsVersion = "35.0.0"
     testOptions.unitTests.isIncludeAndroidResources = true
 
     defaultConfig {
-        applicationId = "com.jarvis.ime.v25"
-        manifestPlaceholders["imeName"] = "JARVIS 中文输入法 2.5"
+        applicationId = "com.jarvis.ime.v26"
+        manifestPlaceholders["imeName"] = "JARVIS 中文输入法 2.6"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "2.5.0"
+        versionCode = 18
+        versionName = "2.6.0"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -26,7 +27,7 @@ android {
     // previous keyboard and data, and never weaken the install signature check.
     buildTypes.getByName("debug") {
         applicationIdSuffix = ".preview"
-        manifestPlaceholders["imeName"] = "JARVIS 输入法预览版"
+        manifestPlaceholders["imeName"] = "JARVIS 输入法 2.6 预览版"
     }
     packaging.jniLibs.useLegacyPackaging = true
 

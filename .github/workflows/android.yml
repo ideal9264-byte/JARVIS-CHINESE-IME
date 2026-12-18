@@ -198,3 +198,23 @@ jobs:
           else
             gh release create v2.2.0-test JARVIS-IME-2.2.apk --target "${GITHUB_SHA}" --title "JARVIS IME 2.2 lightweight test" --notes "ARM64 APK; offline speech model downloaded separately in the app. Device testing pending." --prerelease
           fi
+      - name: Publish verified 2.6 preview
+        if: success() && github.ref == 'refs/heads/ime-2.6' && contains(github.event.head_commit.message, '[emulator]')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=v2.6.0-preview
+          apk=JARVIS-IME-2.6.0-preview.apk
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" "$apk" "$apk.sha256" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "JARVIS 中文输入法 2.6 预览版" \
+              --notes "Android ARM64。已通过 Android 15 模拟器安装和键盘输入回归测试。支持与旧版共存；离线语音模型需单独下载。"
+          fi
+          url=$(gh api "repos/$GH_REPO/releases/tags/$tag" --jq '.assets[] | select(.name == "JARVIS-IME-2.6.0-preview.apk") | .browser_download_url')
+          curl -fLsS --retry 4 --retry-all-errors --max-time 80 "$url" -o downloaded.apk
+          cmp "$apk" downloaded.apk

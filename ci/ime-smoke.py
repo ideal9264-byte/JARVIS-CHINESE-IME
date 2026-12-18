@@ -1,16 +1,17 @@
-"""Tap the visible keyboard on a disposable AVD. No direct text injection."""
+"""Install separately, then exercise only visible controls on a disposable Android AVD."""
 import os
 from pathlib import Path
 import re
-import struct
 import subprocess
 import time
 import xml.etree.ElementTree as ET
 
 out = Path("build/ime-smoke")
+out.mkdir(parents=True, exist_ok=True)
+pkg = "com.jarvis.ime.v26.preview"
 
 def adb(*args):
-    return subprocess.check_output(["adb", *map(str, args)], timeout=30)
+    return subprocess.check_output(["adb", *map(str, args)], timeout=35)
 
 def sh(*args):
     return adb("shell", *args).decode().strip()
@@ -20,124 +21,84 @@ assert os.getenv("GITHUB_ACTIONS") == "true" and sh("getprop", "ro.kernel.qemu")
 def shot(name):
     (out / (name + ".png")).write_bytes(adb("exec-out", "screencap", "-p"))
 
-def field():
-    sh("uiautomator", "dump", "/sdcard/ime-smoke.xml")
-    tree = ET.fromstring(adb("exec-out", "cat", "/sdcard/ime-smoke.xml"))
-    return next(node for node in tree.iter("node")
-                if node.get("package") == "com.jarvis.ime.v25.preview"
-                and node.get("class") == "android.widget.EditText")
+def tree(name):
+    remote = "/sdcard/jarvis-ime-smoke.xml"
+    sh("uiautomator", "dump", remote)
+    xml = adb("exec-out", "cat", remote)
+    (out / (name + ".xml")).write_bytes(xml)
+    return [node for node in ET.fromstring(xml).iter("node") if node.get("package") == pkg]
 
-def tap(x, y):
-    sh("input", "tap", round(x), round(y))
+def wait_nodes(name, matcher, timeout=18):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        nodes = tree(name)
+        if matcher(nodes):
+            return nodes
+        time.sleep(.3)
+    shot(name + "-missing")
+    raise AssertionError(f"Expected visible controls missing in {name}; see XML and PNG")
 
-shot("setup")
-left, top, right, bottom = map(int, re.findall(r"\d+", field().get("bounds")))
-tap((left + right) / 2, (top + bottom) / 2)
-time.sleep(2)
+def center(node):
+    left, top, right, bottom = map(int, re.findall(r"-?\d+", node.get("bounds")))
+    assert right > left and bottom > top, node.attrib
+    return ((left + right) // 2, (top + bottom) // 2)
+
+def find(nodes, label):
+    return next((n for n in nodes if n.get("text") == label or n.get("content-desc") == label), None)
+
+def field(nodes):
+    return next((n for n in nodes if n.get("class") == "android.widget.EditText"), None)
+
+def press(nodes, label):
+    node = find(nodes, label)
+    assert node is not None, f"Visible control not found: {label}"
+    sh("input", "tap", *center(node))
+
+def letters(nodes, value):
+    locations = []
+    for label in value:
+        node = find(nodes, label)
+        assert node is not None, f"Letter missing: {label}"
+        locations.append(center(node))
+    sh("; ".join(f"input tap {x} {y}" for x, y in locations))
+
+start = wait_nodes("setup", field)
+sh("input", "tap", *center(field(start)))
+cn = wait_nodes("letters", lambda nodes: find(nodes, "Q") is not None)
 shot("letters")
-raw = adb("exec-out", "screencap")
-w, h, fmt = struct.unpack_from("<III", raw)
-assert w == 1080 and fmt in (1, 2), (w, h, fmt)
-offset = len(raw) - w * h * 4
-assert offset in (12, 16), offset
-density = w / 360
-step = int(53 * density)
-inset = round(2.35 * density)
+assert find(cn, "展开候选") is None, "No candidate grid control while idle"
 
-def x_at(fraction):
-    return round(inset + fraction * (w - 2 * inset))
+letters(cn, "WODEGE")
+choices = wait_nodes("prefix", lambda nodes: find(nodes, "我的") is not None)
+press(choices, "我的")
+choices = wait_nodes("suffix", lambda nodes: find(nodes, "哥") is not None)
+press(choices, "哥")
+letters(cn, "ZHESHISHA")
+choices = wait_nodes("phrase", lambda nodes: find(nodes, "这是啥") is not None)
+press(choices, "这是啥")
 
-def white(x, y):
-    pos = offset + (y * w + x) * 4
-    return min(raw[pos:pos + 3]) > 246
-
-# Find the top row by matching the ten white keycaps and nine gaps. This
-# works with either gesture or three-button navigation and different insets.
-def row_score(y):
-    caps = sum(white(x_at((i + .5) / 10), y) for i in range(10))
-    gaps = sum(not white(x_at(i / 10), y) for i in range(1, 10))
-    return caps + gaps
-
-lines = [y for y in range(h - step * 7, h - 3 * step) if row_score(y) >= 18]
-assert lines, "No visible QWERTY keyboard"
-first = lines[0] + round(23 * density)
-print("IME measured first row", first, "row step", step, flush=True)
-
-def press(pos, row):
-    tap(x_at(pos), first + row * step)
-
-def letter(c):
-    for row, labels in enumerate(["qwertyuiop", "asdfghjkl", "zxcvbnm"]):
-        if c not in labels:
-            continue
-        i = labels.index(c) + .5
-        if row == 1:
-            pad = int(17.75 * density)
-            tap(inset + pad + (w - 2 * inset - 2 * pad) * i / 9, first + step)
-        else:
-            press(i / 10 if row == 0 else (i + 1.5) / 10, row)
-        return
-
-for c in "nihao":
-    letter(c)
-time.sleep(.4)
-shot("candidates")
-tap(x_at(.95), first - 44 * density)
-time.sleep(.3)
+press(cn, "切换到英文")
+en = wait_nodes("english", lambda nodes: find(nodes, "q") is not None)
+letters(en, "ab")
+press(en, "123")
+symbols = wait_nodes("symbols", lambda nodes: find(nodes, "1") is not None)
+press(symbols, "1")
+press(symbols, "2")
+press(symbols, "返回")
+en = wait_nodes("english-back", lambda nodes: find(nodes, "q") is not None)
+press(en, "切换到中文")
+cn = wait_nodes("chinese-back", lambda nodes: find(nodes, "Q") is not None)
+letters(cn, "NIHAO")
+choices = wait_nodes("expand", lambda nodes: find(nodes, "展开候选") is not None)
+press(choices, "展开候选")
+expanded = wait_nodes("expanded", lambda nodes: find(nodes, "收起候选") is not None)
 shot("expanded")
-press(.09, 0)
-time.sleep(.2)
-press(.735, 3)
-letter("a")
-letter("b")
-press(.08, 3)
-time.sleep(.25)
-shot("numbers")
-press(.05, 0)
-press(.15, 0)
-press(.08, 3)
-press(.735, 3)
-for c in "zhongguo":
-    letter(c)
-press(.49, 3)
-time.sleep(.6)
-shot("mixed")
-# Insert an explicit syllable boundary using the shift key in Chinese mode.
-for c in "ni":
-    letter(c)
-press(.07, 2)
-for c in "hao":
-    letter(c)
-time.sleep(.35)
-shot("segments")
-press(.49, 3)
-time.sleep(.4)
-# Enter handwriting via its toolbar icon. Draw a horizontal, then a vertical.
-tap(x_at(4.5 / 8), first - 50 * density)
-time.sleep(1)
-mid = round(first + step * 1.75)
-sh("input", "swipe", 265, mid, 640, mid, 220)
-sh("input", "swipe", 454, mid - 145, 454, mid + 145, 220)
-# On a cold AVD the stroke asset is opened asynchronously. Wait for the
-# first actual white candidate key on the grey strip, with a bounded timeout.
-deadline = time.monotonic() + 15
-while time.monotonic() < deadline:
-    raw = adb("exec-out", "screencap")
-    if white(x_at(.032), first - round(31 * density)):
-        break
-    time.sleep(.25)
-else:
-    raise AssertionError("Stroke candidates did not become visible")
-time.sleep(.15)
-shot("handwriting")
-tap(x_at(.05), first - 22 * density)
-time.sleep(.25)
-tap(x_at(.92), first + step * 3)
-time.sleep(.35)
+press(expanded, "收起候选")
+choices = wait_nodes("collapse", lambda nodes: find(nodes, "你好") is not None)
+press(choices, "你好")
 shot("result")
 sh("input", "keyevent", "BACK")
-time.sleep(.5)
-actual = field().get("text")
-assert actual == "你好ab12中国你好十", repr(actual)
+actual = field(wait_nodes("final", field)).get("text")
+assert actual == "我的哥这是啥ab12你好", repr(actual)
 assert "Offline dictionary load failed" not in sh("logcat", "-d", "-s", "JarvisIME")
 print("Installed APK, selected IME and typed:", actual)

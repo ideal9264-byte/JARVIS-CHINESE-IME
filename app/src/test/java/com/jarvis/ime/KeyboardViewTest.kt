@@ -42,6 +42,10 @@ class KeyboardViewTest {
         val info = EditorInfo().apply { inputType = type }
         service.onCreateInputMethodInterface().startInput(editor, info)
         service.onStartInputView(info, false)
+        layoutKeyboard()
+    }
+
+    private fun layoutKeyboard() {
         root.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         root.layout(0, 0, root.measuredWidth, root.measuredHeight)
@@ -84,6 +88,45 @@ class KeyboardViewTest {
             assertSame(q, key("Q"))
         }
         assertEquals("", text())
+    }
+
+    @Test fun pressPreviewDoesNotRequestKeyboardLayout() {
+        val q = key("Q")
+        assertFalse(root.isLayoutRequested)
+        touch(q, MotionEvent.ACTION_DOWN)
+        assertFalse(root.isLayoutRequested)
+        touch(q, MotionEvent.ACTION_CANCEL)
+        assertFalse(root.isLayoutRequested)
+        assertEquals("", text())
+    }
+
+    @Test fun expandedCandidatesShareTheResizedKeyArea() {
+        // Resize through the same setting restored on the next keyboard creation.
+        service.getSharedPreferences("ime_preferences", 0).edit().putInt("height", 65).commit()
+        root = service.onCreateInputView()
+        focus(InputType.TYPE_CLASS_TEXT)
+        val height = root.height
+        val keysHeight = key("Q").height * 4
+        type("nihao")
+        awaitUi { visible().any { it.contentDescription == "展开候选" } }
+        tool("展开候选")
+        layoutKeyboard()
+        val grid = visible().filterIsInstance<android.widget.GridView>().single()
+        assertEquals(height, root.height)
+        assertEquals(keysHeight, grid.height)
+        tool("收起候选")
+        layoutKeyboard()
+        assertEquals(height, root.height)
+        assertEquals(keysHeight, key("Q").height * 4)
+    }
+
+    @Test fun fullPinyinCommitsThisPhraseWithoutAnIdleSuggestionBar() {
+        assertFalse(visible().any { it.contentDescription == "展开候选" })
+        type("zheshisha")
+        awaitUi { visible().any { it is TextView && it.text.toString() == "这是啥" } }
+        tap("这是啥")
+        assertEquals("这是啥", text())
+        assertFalse(visible().any { it.contentDescription == "展开候选" })
     }
 
     @Test fun reversedFingerLiftDoesNotTransposeOrDuplicateLetters() {

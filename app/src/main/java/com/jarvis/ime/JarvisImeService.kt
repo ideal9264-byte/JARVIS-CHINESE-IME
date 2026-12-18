@@ -682,7 +682,6 @@ class JarvisImeService : InputMethodService() {
                 else if (candidateQuery == composing && candidatesSelectable && !selections.pending) {
                     endPress(false)
                     stopDeleteRepeat()
-                    more.layoutParams.height = 4 * pitch
                     grid.notifyDataSetChanged()
                     more.setSelection(0)
                     more.visibility = View.VISIBLE
@@ -708,7 +707,7 @@ class JarvisImeService : InputMethodService() {
             verticalSpacing = dp(3)
             adapter = grid
         }
-        root.addView(more, LinearLayout.LayoutParams(-1, 4 * dp(keyHeight + 6)))
+        root.addView(more, LinearLayout.LayoutParams(-1, 0, 1f))
         renderKeyboard()
         clearCandidates()
         return frame
@@ -835,7 +834,7 @@ class JarvisImeService : InputMethodService() {
         longSpace?.let { main.removeCallbacks(it) }
         longSpace = null
         val old = activePress ?: return
-        if (::preview.isInitialized) preview.hide(!commit)
+        if (::preview.isInitialized) preview.hide(!commit || !old.isPressed)
         activePress = null
         val valid = old.isPressed
         old.isPressed = false
@@ -1212,7 +1211,7 @@ class JarvisImeService : InputMethodService() {
                     if (index == 2) shiftKey = addKey(row, "⇧", 1.5f, true) {
                         if (composing.isEmpty()) {
                             shifted = !shifted
-                            renderKeyboard()
+                            updateLetters()
                         } else if (scheme != 0) {
                             composing = ""; clearCandidates()
                         } else if (!composing.endsWith("'") && composing.length < 71 &&
@@ -1958,7 +1957,7 @@ class JarvisImeService : InputMethodService() {
         val letter = if (shifted) ch.uppercaseChar() else ch
         if (englishMode || directInput || shifted) {
             currentInputConnection?.commitText(letter.toString(), 1)
-            if (shifted) { shifted = false; renderKeyboard() }
+            if (shifted) { shifted = false; updateLetters() }
             return
         }
         if (composing.length >= 72 || (scheme == 2 && composing.length == 4)) finishPinyin()
@@ -2195,6 +2194,7 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun showCandidates(choices: List<PinyinComposer.Choice>, raw: String, final: Boolean = true) {
+        val newQuery = candidateQuery != raw
         candidateQuery = raw
         candidatesSelectable = true
         candidatesFinal = final
@@ -2204,7 +2204,7 @@ class JarvisImeService : InputMethodService() {
         if (more.visibility == View.VISIBLE) grid.notifyDataSetChanged()
         toolbar.visibility = View.GONE
         candidatePanel.visibility = View.VISIBLE
-        candidateScroll.scrollTo(0, 0)
+        if (newQuery) candidateScroll.scrollTo(0, 0)
         val visible = choices.take(if (superSuggest) 24 else 16)
         candidateRow.setPadding(dp(5),0,dp(3),0)
         visible.forEachIndexed { i, choice ->

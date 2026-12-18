@@ -104,6 +104,7 @@ class MainActivity : Activity() {
             hint = "点这里，试试输入 nihao"
             setPadding(dp(16), dp(15), dp(16), dp(15))
         }, 9)
+        trial.setOnClickListener { manager.showSoftInput(trial, InputMethodManager.SHOW_IMPLICIT) }
         val clear = add(label("清空试打内容", 14, blue).apply {
             setPadding(dp(2), dp(10), dp(2), dp(10))
             gravity = Gravity.END

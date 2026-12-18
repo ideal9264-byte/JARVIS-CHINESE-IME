@@ -24,7 +24,7 @@ def field():
     sh("uiautomator", "dump", "/sdcard/ime-smoke.xml")
     tree = ET.fromstring(adb("exec-out", "cat", "/sdcard/ime-smoke.xml"))
     return next(node for node in tree.iter("node")
-                if node.get("package") == "com.jarvis.ime.v24.preview"
+                if node.get("package") == "com.jarvis.ime.v25.preview"
                 and node.get("class") == "android.widget.EditText")
 
 def tap(x, y):

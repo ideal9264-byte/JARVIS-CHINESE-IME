@@ -13,12 +13,12 @@ android {
     testOptions.unitTests.isIncludeAndroidResources = true
 
     defaultConfig {
-        applicationId = "com.jarvis.ime.v24"
-        manifestPlaceholders["imeName"] = "JARVIS 中文输入法 2.4"
+        applicationId = "com.jarvis.ime.v25"
+        manifestPlaceholders["imeName"] = "JARVIS 中文输入法 2.5"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "2.4.0"
+        versionCode = 17
+        versionName = "2.5.0"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 

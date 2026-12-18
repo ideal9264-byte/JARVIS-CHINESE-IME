@@ -56,17 +56,17 @@ adb shell settings put global animator_duration_scale 0
 adb shell wm size 1080x2340
 adb shell wm density 420
 adb shell settings put secure show_ime_with_hard_keyboard 1
-ime=com.jarvis.ime.v26.preview/com.jarvis.ime.JarvisImeService
+ime=com.jarvis.ime.v27.preview/com.jarvis.ime.JarvisImeService
 adb shell ime enable "$ime"
 adb shell ime set "$ime"
-adb shell am start -W -n com.jarvis.ime.v26.preview/com.jarvis.ime.MainActivity
+adb shell am start -W -n com.jarvis.ime.v27.preview/com.jarvis.ime.MainActivity
 sleep 2
 test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 log=build/ime-smoke/typing.txt
 capture_failure() {
   adb exec-out screencap -p >build/ime-smoke/failure.png || true
   for shot in prefix-before.png prefix-after.png failure-live.png; do
-    adb exec-out run-as com.jarvis.ime.v26.preview cat "files/$shot" >"build/ime-smoke/$shot" || rm -f "build/ime-smoke/$shot"
+    adb exec-out run-as com.jarvis.ime.v27.preview cat "files/$shot" >"build/ime-smoke/$shot" || rm -f "build/ime-smoke/$shot"
   done
   adb shell dumpsys window windows | grep -E "mCurrentFocus|mInputMethodWindow|touchableRegion" | tail -35 || true
   adb logcat -d -b crash | tail -100 || true
@@ -78,15 +78,15 @@ if [ ! -f "$test_apk" ]; then
   exit 1
 fi
 if ! adb install -r "$test_apk" ||
-   ! adb shell am instrument -w -r com.jarvis.ime.v26.preview.test/com.jarvis.ime.smoke.KeyboardSmoke | tr -d '\r' | tee "$log"; then
+   ! adb shell am instrument -w -r com.jarvis.ime.v27.preview.test/com.jarvis.ime.smoke.KeyboardSmoke | tr -d '\r' | tee "$log"; then
   capture_failure
   exit 1
 fi
 if grep -Fq 'IME smoke failure:' "$log" ||
-   ! grep -Fxq 'Verified real Android keyboard taps: 我的哥这是啥ab12你好' "$log" ||
+   ! grep -Fxq 'Verified real Android keyboard taps: 我的哥这是啥ab12你好请问' "$log" ||
    ! grep -Fxq 'INSTRUMENTATION_CODE: -1' "$log"; then
   echo 'Android typing verification did not pass' >&2
   capture_failure
   exit 1
 fi
-adb exec-out run-as com.jarvis.ime.v26.preview cat files/verified-editor.png >build/ime-smoke/result.png || rm -f build/ime-smoke/result.png
+adb exec-out run-as com.jarvis.ime.v27.preview cat files/verified-editor.png >build/ime-smoke/result.png || rm -f build/ime-smoke/result.png

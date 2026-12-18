@@ -43,6 +43,7 @@ class LocalLexicon(context: Context) : SQLiteOpenHelper(context, "jarvis_lexicon
                 } finally {
                     db.endTransaction()
                 }
+                if (count > 0) changes.incrementAndGet()
             }
         }
         return count
@@ -174,6 +175,9 @@ class LocalLexicon(context: Context) : SQLiteOpenHelper(context, "jarvis_lexicon
     }
 
     companion object {
+        // The IME and import activity run in the same app process.
+        private val changes = java.util.concurrent.atomic.AtomicLong()
+        val userRevision: Long get() = changes.get()
         fun normalizePinyin(value: String): String {
             val lower = value.lowercase(Locale.ROOT).replace("u:", "v").replace("ü", "v")
             val decomposed = Normalizer.normalize(lower, Normalizer.Form.NFD)

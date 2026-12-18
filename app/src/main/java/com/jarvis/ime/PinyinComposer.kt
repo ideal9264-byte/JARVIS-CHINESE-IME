@@ -280,8 +280,9 @@ class PinyinComposer(
         }
         val exactCache = HashMap<String, List<String>>()
         val mixedCache = HashMap<String, List<String>>()
-        fun exact(k: String) = exactCache.getOrPut(k) { exactLookup(k).distinct() }
-        fun all(k: String) = mixedCache.getOrPut(k) { lookup(k).distinct() }
+        fun List<String>.unique() = if (size < 2) this else distinct()
+        fun exact(k: String) = exactCache.getOrPut(k) { exactLookup(k).unique() }
+        fun all(k: String) = mixedCache.getOrPut(k) { lookup(k).unique() }
 
         val weightCache = HashMap<String, Int>()
         fun weight(word: String) = weightCache.getOrPut(word) { frequency(word) }
@@ -304,9 +305,16 @@ class PinyinComposer(
                 if (Thread.currentThread().isInterrupted) return emptyList()
                 val letters = key.substring(start, end)
                 val full = exact(letters)
-                val fullSet = full.toHashSet()
-                val options = full.take(5) + all(letters).asSequence().filter { it !in fullSet }.take(4).toList()
-                if (options.isEmpty()) continue
+                val mixed = all(letters)
+                if (full.isEmpty() && mixed.isEmpty()) continue
+                val fullSet = if (full.size > 8) full.toHashSet() else full
+                val options = ArrayList<String>(9)
+                for (i in 0 until minOf(full.size, 5)) options.add(full[i])
+                val cap = options.size + 4
+                for (word in mixed) {
+                    if (word !in fullSet) options.add(word)
+                    if (options.size == cap) break
+                }
                 val tails = if (end < key.length) resolve(end).take(4) else emptyList()
                 for ((rank, word) in options.withIndex()) {
                     val abbreviated = if (word !in fullSet ||

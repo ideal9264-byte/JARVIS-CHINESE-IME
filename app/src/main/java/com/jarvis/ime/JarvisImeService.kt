@@ -22,6 +22,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -89,11 +90,15 @@ class JarvisImeService : InputMethodService() {
         }
     }
     private fun startClipboardWatch() {
+        if (!clipboardHistory || privateField()) {
+            stopClipboardWatch()
+            return
+        }
         if (!watchingClipboard) {
             systemClipboard.addPrimaryClipChangedListener(clipboardChanged)
             watchingClipboard = true
         }
-        if (clipboardHistory && !privateField()) visibleClipboard = captureClip()
+        visibleClipboard = captureClip()
     }
     private fun stopClipboardWatch() {
         if (watchingClipboard) {
@@ -181,8 +186,7 @@ class JarvisImeService : InputMethodService() {
 
     private fun pruneClips() {
         val now = System.currentTimeMillis()
-        clips.removeAll { !it.pinned && (now - it.time >= 86400000L || now < it.time) }
-        saveClips()
+        if (clips.removeAll { !it.pinned && (now - it.time >= 86400000L || now < it.time) }) saveClips()
     }
 
     private fun captureClip(): String? {
@@ -223,14 +227,21 @@ class JarvisImeService : InputMethodService() {
     @Volatile private var index: PinyinIndex? = null
     @Volatile private var importedWords: Map<String, List<String>> = emptyMap()
     private var importRefreshInFlight = false
+    private var loadedImportsRevision = -1L
     private fun refreshImportedWords() {
-        if (!::lexicon.isInitialized || importRefreshInFlight || worker.isShutdown) return
+        val revision = LocalLexicon.userRevision
+        if (!::lexicon.isInitialized || revision == loadedImportsRevision ||
+            importRefreshInFlight || worker.isShutdown) return
         importRefreshInFlight = true
         worker.execute {
             val snapshot = runCatching { lexicon.userEntries() }.getOrNull()
             main.post {
                 importRefreshInFlight = false
-                if (snapshot != null) {
+                if (worker.isShutdown) return@post
+                if (revision != LocalLexicon.userRevision) {
+                    refreshImportedWords()
+                } else if (snapshot != null) {
+                    loadedImportsRevision = revision
                     importedWords = snapshot
                     if (composing.isNotEmpty()) refreshCandidates()
                 }
@@ -241,14 +252,27 @@ class JarvisImeService : InputMethodService() {
     private lateinit var candidatePanel: LinearLayout
     private var shifted = false
     private var currentCandidates: List<PinyinComposer.Choice> = emptyList()
-    private var lookupTimer: Runnable? = null
+    private var activeQuery: String? = null
     private lateinit var composingLabel: TextView
     private lateinit var candidateRow: LinearLayout
     private lateinit var candidateScroll: HorizontalScrollView
     private lateinit var keyArea: LinearLayout
-    private val keyboardCache = LinkedHashMap<String, List<View>>()
+    private lateinit var panelHost: FrameLayout
+    private enum class Layout { LETTERS, NINE, SYMBOLS, NUMBERS, PHONE, DATE, MENU, MORE, PICKER }
+    private val keyboardCache = java.util.EnumMap<Layout, LinearLayout>(Layout::class.java)
+    private var sizeStamp = -1
+    private var editorClass = InputType.TYPE_CLASS_TEXT
+    private val letterViews = ArrayList<TextView>(26)
+    private val upperLetters = "QWERTYUIOPASDFGHJKLZXCVBNM".map { it.toString() }
+    private val lowerLetters = upperLetters.map { it.lowercase() }
+    private var displayedLower: Boolean? = null
+    private var commaKey: TextView? = null
+    private var shiftKey: TextView? = null
+    private var languageKey: TextView? = null
+    private var enterKey: TextView? = null
+    private var activePress: View? = null
+    private var longSpace: Runnable? = null
     private val audioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager }
-    private var displayedKeyboard: String? = null
     private var candidatesSelectable = false
     private var candidatesFinal = false
     private var learningSave: Runnable? = null
@@ -470,6 +494,11 @@ class JarvisImeService : InputMethodService() {
         "jt" to listOf("今天")
     )
 
+    private val basicDigits by lazy {
+        basicWords.entries.groupBy { PinyinIndex.toDigits(it.key) }
+            .mapValues { (_, entries) -> entries.flatMap { it.value }.distinct() }
+    }
+
     private val inlineVoice by lazy { InlineWhisper(this) }
     private lateinit var voiceBar: LinearLayout
     private lateinit var voiceStatus: TextView
@@ -489,7 +518,8 @@ class JarvisImeService : InputMethodService() {
     override fun onCreateInputView(): View {
         loadSettings()
         keyboardCache.clear()
-        displayedKeyboard = null
+        endPress(false)
+        resetLetters()
         if (!::lexicon.isInitialized) {
             lexicon = LocalLexicon(this)
             worker.execute {
@@ -590,7 +620,14 @@ class JarvisImeService : InputMethodService() {
         candidatePanel.addView(candidateScroll, LinearLayout.LayoutParams(-1, dp(32)))
         headerArea.addView(candidatePanel, android.widget.FrameLayout.LayoutParams(-1, -1))
 
-        keyArea = object : LinearLayout(this) {
+        panelHost = FrameLayout(this)
+        root.addView(panelHost, LinearLayout.LayoutParams(-1, -2))
+        renderKeyboard()
+        clearCandidates()
+        return root
+    }
+
+    private fun createKeyArea(): LinearLayout = object : LinearLayout(this) {
             private var downX = 0f
             private var downY = 0f
             override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
@@ -611,12 +648,6 @@ class JarvisImeService : InputMethodService() {
                 return true
             }
         }.apply { orientation = LinearLayout.VERTICAL }
-        root.addView(keyArea)
-        renderKeyboard()
-        clearCandidates()
-        return root
-    }
-
     private fun rounded(color: Int, radius: Int = 8): GradientDrawable =
         GradientDrawable().apply {
             setColor(color)
@@ -624,9 +655,11 @@ class JarvisImeService : InputMethodService() {
         }
 
     private fun bindTap(view: TextView, action: () -> Unit) {
+        view.isSoundEffectsEnabled = false
         view.isHapticFeedbackEnabled = true
         view.setOnTouchListener { v, event ->
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                endPress(true)
                 if (haptic) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 if (sound) audioManager.playSoundEffect(android.media.AudioManager.FX_KEY_CLICK, 0.35f)
             }
@@ -638,8 +671,20 @@ class JarvisImeService : InputMethodService() {
         }
     }
 
-    // Letter taps dispatch synchronously on release; no posted View click runnable.
-    private fun bindFastLetter(view: TextView, action: () -> Unit) {
+    // Two thumbs may lift in reverse order. Settle the first valid key as soon
+    // as the next key goes down, ignoring its later UP. A slide out cancels it.
+    private fun endPress(commit: Boolean) {
+        longSpace?.let { main.removeCallbacks(it) }
+        longSpace = null
+        val old = activePress ?: return
+        activePress = null
+        val valid = old.isPressed
+        old.isPressed = false
+        if (commit && valid) old.performClick()
+    }
+
+    private fun bindTypingKey(view: TextView, space: Boolean, action: () -> Unit) {
+        view.isSoundEffectsEnabled = false
         view.setOnClickListener {
             if (voiceActive) cancelInlineVoice()
             action()
@@ -647,29 +692,37 @@ class JarvisImeService : InputMethodService() {
         view.setOnTouchListener { v, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    val previousArea = keyArea
+                    endPress(true)
+                    if (previousArea !== keyArea) return@setOnTouchListener true
+                    activePress = v
                     v.isPressed = true
                     if (haptic) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                    if (sound) (getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager)
-                        .playSoundEffect(android.media.AudioManager.FX_KEY_CLICK, 0.35f)
-                    true
+                    if (sound) audioManager.playSoundEffect(android.media.AudioManager.FX_KEY_CLICK, 0.35f)
+                    if (space) {
+                        val task = Runnable {
+                            if (activePress === v && v.isPressed) {
+                                endPress(false)
+                                v.performLongClick()
+                            }
+                        }
+                        longSpace = task
+                        main.postDelayed(task, android.view.ViewConfiguration.getLongPressTimeout().toLong())
+                    }
                 }
-                MotionEvent.ACTION_MOVE -> {
-                    v.isPressed = e.x >= -dp(8) && e.x <= v.width + dp(8) &&
-                        e.y >= -dp(8) && e.y <= v.height + dp(8)
-                    true
+                MotionEvent.ACTION_MOVE -> if (activePress === v) {
+                    val slop = dp(8)
+                    v.isPressed = e.x >= -slop && e.x <= v.width + slop &&
+                        e.y >= -slop && e.y <= v.height + slop
+                    if (!v.isPressed) {
+                        longSpace?.let { main.removeCallbacks(it) }
+                        longSpace = null
+                    }
                 }
-                MotionEvent.ACTION_UP -> {
-                    val inside = v.isPressed
-                    v.isPressed = false
-                    if (inside) v.performClick()
-                    true
-                }
-                MotionEvent.ACTION_CANCEL -> {
-                    v.isPressed = false
-                    true
-                }
-                else -> true
+                MotionEvent.ACTION_UP -> if (activePress === v) endPress(true)
+                MotionEvent.ACTION_CANCEL -> if (activePress === v) endPress(false)
             }
+            true
         }
     }
 
@@ -686,6 +739,7 @@ class JarvisImeService : InputMethodService() {
         view.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    endPress(true)
                     stopDeleteRepeat()
                     held = true
                     repeated = false
@@ -763,18 +817,17 @@ class JarvisImeService : InputMethodService() {
             textSize = if (label.length > 1) (keyFont * .72f) else keyFont.toFloat()
             setTextColor(Color.rgb(25, 29, 34))
             typeface = Typeface.DEFAULT
-            background = keyBackground(
-                if (special) Color.rgb(190, 196, 204) else Color.WHITE
-            )
-            // Flat keys avoid per-key shadow layers during frequent redraws.
-            elevation = 0f
+            // Only the painted keycap is inset. Gaps between keycaps are tappable.
+            background = android.graphics.drawable.InsetDrawable(
+                keyBackground(if (special) Color.rgb(190, 196, 204) else Color.WHITE),
+                dp(keyGap), dp(3), dp(keyGap), dp(3))
+            setPadding(0, 0, 0, 0)
+            isSoundEffectsEnabled = false
             if (label == "⌫") bindRepeatDelete(this, action)
-            else if (label.length == 1 && label[0].lowercaseChar() in 'a'..'z') bindFastLetter(this, action)
+            else if (panel in 0..3) bindTypingKey(this, label == "空格", action)
             else bindTap(this, action)
         }
-        row.addView(view, LinearLayout.LayoutParams(0, dp(keyHeight), weight).apply {
-            setMargins(dp(keyGap), dp(3), dp(keyGap), dp(3))
-        })
+        row.addView(view, LinearLayout.LayoutParams(0, dp(keyHeight + 6), weight))
         return view
     }
 
@@ -795,9 +848,11 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun symbol(value: String) {
-        recentSymbols.remove(value)
-        recentSymbols.add(0, value)
-        if (recentSymbols.size > 30) recentSymbols.removeAt(recentSymbols.lastIndex)
+        if (!privateField()) {
+            recentSymbols.remove(value)
+            recentSymbols.add(0, value)
+            if (recentSymbols.size > 30) recentSymbols.removeAt(recentSymbols.lastIndex)
+        }
         typeSymbol(value)
     }
 
@@ -816,27 +871,100 @@ class JarvisImeService : InputMethodService() {
         "特殊" to listOf("★ ☆ ● ○ ◆ ◇ ■ □ ▲ △", "→ ← ↑ ↓ ↔ ↕ ✓ ✗ ♡ ♥", "♪ ♫ ♠ ♣ ♦ ☀")
     )
 
+    private fun layoutForPanel(): Layout? = when (panel) {
+        0 -> if (nineKey && !englishMode && !directInput) Layout.NINE else Layout.LETTERS
+        1 -> Layout.SYMBOLS
+        3 -> when (editorClass) {
+            InputType.TYPE_CLASS_PHONE -> Layout.PHONE
+            InputType.TYPE_CLASS_DATETIME -> Layout.DATE
+            else -> Layout.NUMBERS
+        }
+        6 -> if (menuPage == 0) Layout.MENU else Layout.MORE
+        7 -> Layout.PICKER
+        else -> null // Never retain clipboard, phrases or other dynamic panels.
+    }
+
+    private fun resetLetters() {
+        letterViews.clear()
+        displayedLower = null
+        commaKey = null
+        shiftKey = null
+        languageKey = null
+        enterKey = null
+    }
+
+    private fun TextView.updateLabel(value: String) {
+        if (text.toString() != value) text = value
+    }
+
+    private fun updateLetters() {
+        val latin = englishMode || directInput
+        val lower = latin && !shifted
+        if (displayedLower != lower) {
+            val labels = if (lower) lowerLetters else upperLetters
+            letterViews.forEachIndexed { i, v -> v.updateLabel(labels[i]) }
+            displayedLower = lower
+        }
+        shiftKey?.isSelected = shifted
+        shiftKey?.updateLabel(if (shifted) "⬆" else "⇧")
+        commaKey?.updateLabel(if (latin) "," else "，")
+        languageKey?.apply {
+            isEnabled = !directInput
+            alpha = if (directInput) .55f else 1f
+            contentDescription = if (directInput) "英文直输" else if (latin) "切换到中文" else "切换到英文"
+            updateLabel(if (directInput) "英" else if (latin) "英/中" else "中/英")
+        }
+        val options = currentInputEditorInfo?.imeOptions ?: 0
+        val action = if (options and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) 0
+            else options and EditorInfo.IME_MASK_ACTION
+        enterKey?.updateLabel(when (action) {
+            EditorInfo.IME_ACTION_SEARCH -> "搜索"
+            EditorInfo.IME_ACTION_SEND -> "发送"
+            EditorInfo.IME_ACTION_GO -> "前往"
+            EditorInfo.IME_ACTION_NEXT -> "下一项"
+            EditorInfo.IME_ACTION_DONE -> "完成"
+            else -> "换行"
+        })
+    }
+
     private fun renderKeyboard() {
-        if (!::keyArea.isInitialized) return
+        if (!::panelHost.isInitialized) return
         if (voiceActive) cancelInlineVoice()
-        val cacheKey = if (panel in listOf(0, 1, 3)) "$panel:$englishMode:$directInput:$shifted:$nineKey:$keyHeight:$keyFont:$keyGap:$menuPage" else null
-        keyArea.setOnTouchListener(null)
-        toolbar.visibility = if (panel >= 6 || panel == 5 || composing.isNotEmpty()) View.GONE else View.VISIBLE
+        toolbar.visibility = if (panel >= 5 || composing.isNotEmpty()) View.GONE else View.VISIBLE
         val width = if (singleHand == 0) keyboardWidth else minOf(keyboardWidth, 80)
         val inset = resources.displayMetrics.widthPixels * (100 - width) / 100
-        keyArea.setPadding(if (singleHand == 2) inset else if (singleHand == 0) inset / 2 else 0, 0,
+        panelHost.setPadding(if (singleHand == 2) inset else if (singleHand == 0) inset / 2 else 0, 0,
             if (singleHand == 1) inset else if (singleHand == 0) inset - inset / 2 else 0, 0)
-        if (cacheKey != null && displayedKeyboard == cacheKey) return
-        keyArea.removeAllViews()
-        displayedKeyboard = cacheKey
-        val cached = cacheKey?.let { keyboardCache[it] }
-        if (cached != null) {
-            cached.forEach { keyArea.addView(it) }
+        val stamp = (keyHeight * 100 + keyFont) * 10 + keyGap
+        if (sizeStamp != stamp) {
+            panelHost.removeAllViews()
+            keyboardCache.clear()
+            resetLetters()
+            sizeStamp = stamp
+        }
+        val layout = layoutForPanel()
+        val cached = layout?.let { keyboardCache[it] }
+        if (cached != null && ::keyArea.isInitialized && cached === keyArea) {
+            if (layout == Layout.LETTERS) updateLetters()
             return
         }
-        if (panel == 0 && nineKey && !englishMode && !directInput) {
+        endPress(false)
+        stopDeleteRepeat()
+        if (::keyArea.isInitialized && keyArea.parent === panelHost) {
+            if (keyboardCache.containsValue(keyArea)) keyArea.visibility = View.GONE
+            else panelHost.removeView(keyArea)
+        }
+        if (cached != null) {
+            keyArea = cached
+            if (layout == Layout.LETTERS) updateLetters()
+            cached.visibility = View.VISIBLE
+            return
+        }
+        keyArea = createKeyArea()
+        panelHost.addView(keyArea, FrameLayout.LayoutParams(-1, -2))
+        if (layout != null) keyboardCache[layout] = keyArea
+        if (layout == Layout.NINE) {
             renderNineKey()
-            rememberKeyboard(cacheKey)
             return
         }
         when (panel) {
@@ -844,7 +972,7 @@ class JarvisImeService : InputMethodService() {
                 listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").forEachIndexed { index, letters ->
                     val row = makeRow()
                     if (index == 1) row.setPadding(dp(15), 0, dp(15), 0)
-                    if (index == 2) addKey(row, "⇧", 1.4f, true) {
+                    if (index == 2) shiftKey = addKey(row, "⇧", 1.4f, true) {
                         if (englishMode || directInput) {
                             shifted = !shifted
                             renderKeyboard()
@@ -853,26 +981,27 @@ class JarvisImeService : InputMethodService() {
                     letters.forEach { ch ->
                         val label = if ((englishMode || directInput) && !shifted)
                             ch.toString() else ch.uppercaseChar().toString()
-                        addKey(row, label) { typeCharacter(ch) }
+                        letterViews.add(addKey(row, label) { typeCharacter(ch) })
                     }
                     if (index == 2) addKey(row, "⌫", 1.4f, true) { deleteCharacter() }
                     keyArea.addView(row)
                 }
                 val bottom = makeRow()
                 addKey(bottom, "123", 1.25f, true) { switchPanel(1) }
-                addKey(bottom, if (englishMode) "," else "，", .65f) {
-                    typeSymbol(if (englishMode) "," else "，")
+                commaKey = addKey(bottom, "，", .65f) {
+                    typeSymbol(if (englishMode || directInput) "," else "，")
                 }
                 addSpace(bottom, 2.95f)
-                addKey(bottom, "中/英", .78f, false) {
+                languageKey = addKey(bottom, "中/英", .82f, false) {
                     if (composing.isNotEmpty()) finishPinyin()
                     englishMode = !englishMode
                     shifted = false
                     clearCandidates()
                     renderKeyboard()
                 }
-                addKey(bottom, "↵", 1.05f, true) { handleEnter() }
+                enterKey = addKey(bottom, "换行", 1.15f, true) { handleEnter() }
                 keyArea.addView(bottom)
+                updateLetters()
             }
             1 -> {
                 listOf("1 2 3 4 5 6 7 8 9 0", "- / : ~ ( ) … @ “ ”")
@@ -925,12 +1054,18 @@ class JarvisImeService : InputMethodService() {
                 keyArea.addView(bar)
             }
             3 -> {
-                listOf("1 2 3", "4 5 6", "7 8 9", "← 0 ⌫").forEach { keys ->
+                val rows = when (layout) {
+                    Layout.PHONE -> listOf("1 2 3 ⌫", "4 5 6 +", "7 8 9 ↵", "* 0 # ←")
+                    Layout.DATE -> listOf("1 2 3 ⌫", "4 5 6 -", "7 8 9 /", "← 0 : ↵")
+                    else -> listOf("1 2 3 ⌫", "4 5 6 -", "7 8 9 +", "← 0 . ↵")
+                }
+                rows.forEach { keys ->
                     val row = makeRow()
                     keys.split(" ").forEach { item ->
                         addKey(row, item, special = item == "←" || item == "⌫") {
                             when (item) {
                                 "←" -> switchPanel(1)
+                                "↵" -> handleEnter()
                                 "⌫" -> deleteCharacter()
                                 else -> symbol(item)
                             }
@@ -950,13 +1085,6 @@ class JarvisImeService : InputMethodService() {
             12 -> renderHelp()
             13 -> renderStroke()
         }
-        rememberKeyboard(cacheKey)
-    }
-
-    private fun rememberKeyboard(key: String?) {
-        if (key == null) return
-        if (keyboardCache.size >= 8) keyboardCache.remove(keyboardCache.keys.first())
-        keyboardCache[key] = (0 until keyArea.childCount).map { keyArea.getChildAt(it) }
     }
 
     private fun renderEmoji() {
@@ -1249,8 +1377,11 @@ class JarvisImeService : InputMethodService() {
             learnEnabled = !learnEnabled; saveSettings(); renderKeyboard()
         }
         simpleAction("清除个人词频") {
-            synchronized(learning) { learning.clear() }
-            prefs.edit().remove("learning").apply(); notice("已清除")
+            learningSave?.let { main.removeCallbacks(it) }
+            synchronized(learning) { learning.clear(); learningRevision++ }
+            // Serialize removal after any already-running persistence job.
+            worker.execute { prefs.edit().remove("learning").apply() }
+            notice("已清除")
         }
         simpleAction("词库管理 / 导入") {
             startActivity(Intent(this, LexiconActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -1382,7 +1513,10 @@ class JarvisImeService : InputMethodService() {
         box.addView(tool("历史记录：" + if (clipboardHistory) "开启（24小时）" else "关闭（点此启用）") {
             clipboardHistory = !clipboardHistory
             if (!clipboardHistory) { clips.removeAll { !it.pinned }; saveClips() }
-            saveSettings(); if (clipboardHistory) visibleClipboard = captureClip(); renderKeyboard()
+            saveSettings()
+            startClipboardWatch()
+            if (!clipboardHistory) visibleClipboard = captureClip()
+            renderKeyboard()
         }, LinearLayout.LayoutParams(-1, dp(34)))
         val now = visibleClipboard
         if (!clipboardTab && !clipboardHistory && !now.isNullOrEmpty()) {
@@ -1430,30 +1564,22 @@ class JarvisImeService : InputMethodService() {
         currentInputConnection?.commitText(value, 1)
     }
 
+    private val selections = PendingSelections()
+
+    // Settle buffered words in one editor operation before switching modes or
+    // inserting punctuation. Respect spaces typed while the decoder was busy.
     private fun finishPinyin() {
-        cancelPendingSpace()
         if (composing.isEmpty()) return
-        // Panel switching commits once, rather than repeatedly editing the host
-        // field and scheduling then cancelling a decoder job for each segment.
         var remaining = composing
         val result = StringBuilder()
-        var tries = 0
-        while (remaining.isNotEmpty() && tries++ < 16) {
-            val choice = immediateChoices(remaining).firstOrNull()
-            if (choice == null || choice.text == remaining || choice.consumed !in 1..remaining.length) break
+        while (remaining.isNotEmpty()) {
+            val part = selections.query(remaining)
+            val choice = immediateChoice(part) ?: PinyinComposer.Choice(part, part.length)
             result.append(convert(choice.text))
+            if (selections.pending) result.append(selections.consume(choice.consumed))
             remaining = remaining.drop(choice.consumed)
         }
-        result.append(remaining)
         commitText(result.toString())
-    }
-
-    // A space is a selection request, not a request to guess from stale prefixes.
-    private var pendingSpaceQuery: String? = null
-    private var pendingExtraSpace = false
-    private fun cancelPendingSpace() {
-        pendingSpaceQuery = null
-        pendingExtraSpace = false
     }
 
     private fun handleSpace() {
@@ -1461,20 +1587,13 @@ class JarvisImeService : InputMethodService() {
             currentInputConnection?.commitText(" ", 1)
             return
         }
-        if (pendingSpaceQuery != null) {
-            pendingExtraSpace = true
-            return
+        if (!selections.pending && candidateQuery == composing && candidatesSelectable && candidatesFinal) {
+            currentCandidates.firstOrNull()?.let { commitChoice(it); return }
         }
-        if (candidateQuery == composing && candidatesSelectable && candidatesFinal) {
-            val choice = currentCandidates.firstOrNull()
-            if (choice != null) commitChoice(choice)
-            return
-        }
-        val query = composing
-        pendingSpaceQuery = query
-        pendingExtraSpace = false
-        // Keep the current decoder request alive even if the next letters arrive.
-        refreshCandidates()
+        selections.request(composing.length)
+        candidatesSelectable = false
+        // Do not cancel and re-submit the same query when space follows a tap.
+        if (activeQuery != selections.query(composing)) refreshCandidates()
     }
 
     private val decoder = java.util.concurrent.ThreadPoolExecutor(1, 1, 0L,
@@ -1515,36 +1634,42 @@ class JarvisImeService : InputMethodService() {
         if (!Thread.currentThread().isInterrupted && choices.isNotEmpty()) decodedCache[query] = choices
         return choices
     }
-    // Bounded direct lookup for space/enter when background decoding has not finished.
-    private fun immediateChoices(query: String): List<PinyinComposer.Choice> {
-        if (candidateQuery == query && candidatesFinal) return currentCandidates
+    private fun immediateChoice(query: String): PinyinComposer.Choice? {
+        if (candidateQuery == query && candidatesFinal) currentCandidates.firstOrNull()?.let { return it }
         val dict = index
-        fun direct(key: String): List<String> = if (key.all { it in '2'..'9' }) dict?.findDigits(key).orEmpty()
-            else importedWords[key].orEmpty() + basicWords[key].orEmpty() + dict?.find(key).orEmpty()
-        val words = direct(query)
-        if (words.isNotEmpty()) return words.asSequence().distinct().take(24)
-            .map { PinyinComposer.Choice(it, query.length) }.toList()
-        // If the full sentence is not ready, preserve unconsumed letters instead of
-        // committing the whole raw pinyin merely because the decoder is still busy.
+        val digits = query[0] in '2'..'9'
+        fun first(key: String): String? = if (digits)
+            basicDigits[key]?.firstOrNull() ?: dict?.findDigits(key)?.firstOrNull()
+        else basicWords[key]?.firstOrNull() ?: importedWords[key]?.firstOrNull()
+            ?: dict?.findExact(key)?.firstOrNull() ?: dict?.findAbbreviation(key)?.firstOrNull()
+        first(query)?.let { return PinyinComposer.Choice(it, query.length) }
         for (end in minOf(query.length - 1, 24) downTo 1) {
-            val prefix = direct(query.substring(0, end))
-            if (prefix.isNotEmpty()) return prefix.asSequence().distinct().take(8)
-                .map { PinyinComposer.Choice(it, end) }.toList()
+            first(query.substring(0, end))?.let { return PinyinComposer.Choice(it, end) }
         }
-        return emptyList()
+        return null
     }
+
     private fun getChoices(query: String, imported: Map<String, List<String>> = emptyMap(), correction: Boolean = false): List<PinyinComposer.Choice> {
         val dictionary = index
         val learned = if (learnEnabled) synchronized(learning) { HashMap(learning) } else emptyMap()
-        fun prioritize(words: List<String>): List<String> = if (learned.isEmpty()) words.distinct() else
-            words.distinct().sortedByDescending { word -> learned[word] ?: 0 }
+        fun prioritize(words: List<String>): List<String> =
+            if (words.size < 2 || learned.isEmpty()) words
+            else words.sortedByDescending { word -> learned[word] ?: 0 }
         if (query.all { it in '2'..'9' }) {
-            val local = basicWords.entries.filter { PinyinIndex.toDigits(it.key) == query }.flatMap { it.value }
-            return prioritize(local + dictionary?.findDigits(query).orEmpty()).take(40).map { PinyinComposer.Choice(it, query.length) } + PinyinComposer.Choice(query, query.length)
+            val local = basicDigits[query].orEmpty()
+            return prioritize(local + dictionary?.findDigits(query).orEmpty()).distinct().take(40)
+                .map { PinyinComposer.Choice(it, query.length) } + PinyinComposer.Choice(query, query.length)
+        }
+        fun lookupWords(key: String, exact: Boolean): List<String> {
+            val local = if (exact && key.length == 1 && key[0] !in "aoe") null else basicWords[key]
+            val user = imported[key]
+            val bundled = (if (exact) dictionary?.findExact(key) else dictionary?.find(key)).orEmpty()
+            return prioritize(if (local == null && user == null) bundled
+                else local.orEmpty() + user.orEmpty() + bundled)
         }
         return PinyinComposer(
-            lookup = { key -> prioritize(basicWords[key].orEmpty() + imported[key].orEmpty() + dictionary?.find(key).orEmpty()) },
-            exactLookup = { key -> prioritize(basicWords[key].orEmpty().filter { key.length > 1 || key in listOf("a","o","e") } + imported[key].orEmpty() + dictionary?.findExact(key).orEmpty()) },
+            lookup = { key -> lookupWords(key, false) },
+            exactLookup = { key -> lookupWords(key, true) },
             frequency = { word -> (dictionary?.weight(word) ?: 0) + (learned[word] ?: 0).coerceAtMost(30) },
             enableCorrection = correction
         ).choices(query, if (superSuggest) 96 else 64)
@@ -1555,68 +1680,49 @@ class JarvisImeService : InputMethodService() {
             clearCandidates()
             return
         }
-        val query = composing
-        composingLabel.text = query
-        // Subsequent letters stay in the composing buffer while the requested
-        // prefix is decoded. Do not cancel that explicit selection.
-        val pending = pendingSpaceQuery
-        if (pending != null && pending != query && query.startsWith(pending)) {
-            candidatesSelectable = false
-            return
-        }
+        val query = selections.query(composing)
+        composingLabel.text = composing
+        if (selections.pending && activeQuery == query) return
         val ticket = ++generation
-        // Do not allow a selection from an earlier query.
-        if (candidateQuery != query) {
-            candidatesSelectable = false
-            candidatesFinal = false
-            // Old text is visibly inactive and cannot be accidentally selected.
-            if (candidateScroll.alpha != .45f) candidateScroll.alpha = .45f
-        }
+        candidatesSelectable = false
+        candidatesFinal = false
+        if (candidateQuery != query && candidateScroll.alpha != .45f) candidateScroll.alpha = .45f
         toolbar.visibility = View.GONE
         candidatePanel.visibility = View.VISIBLE
-        lookupTimer?.let { main.removeCallbacks(it) }
         candidateFuture?.cancel(true)
         decoder.queue.clear()
-        val scheduled = Runnable {
-            if (decoder.isShutdown) return@Runnable
-            candidateFuture = decoder.submit(Runnable decode@ {
-                if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
-                val imported = importedWords
-                if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
-                // Exact dictionary entries can be displayed before the more
-                // expensive sentence/typo decoder. Keep space selection tied
-                // to the final ranking rather than this preview.
-                if (!learnEnabled && query.length in 2..18 && query.all { it in 'a'..'z' }) {
-                    val quick = (basicWords[query].orEmpty().asSequence() +
-                        imported[query].orEmpty().asSequence() +
-                        index?.findExact(query).orEmpty().asSequence())
-                        .distinct().take(8).map { PinyinComposer.Choice(it, query.length) }.toList()
-                    if (quick.isNotEmpty() && ticket == generation) main.post {
-                        if (ticket == generation && composing == query && pendingSpaceQuery == null &&
-                            !englishMode && !directInput && !(candidateQuery == query && candidatesFinal)) {
-                            showCandidates(quick, query, final = false)
-                        }
+        if (decoder.isShutdown) return
+        activeQuery = query
+        val imported = importedWords
+        candidateFuture = decoder.submit(Runnable decode@ {
+            if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
+            // A direct preview is useful only if the final ranking misses a frame.
+            if (!learnEnabled && query.length in 2..18 && query.all { it in 'a'..'z' }) {
+                val quick = (basicWords[query].orEmpty().asSequence() +
+                    imported[query].orEmpty().asSequence() +
+                    index?.findExact(query).orEmpty().asSequence())
+                    .distinct().take(8).map { PinyinComposer.Choice(it, query.length) }.toList()
+                if (quick.isNotEmpty() && ticket == generation) main.postDelayed({
+                    if (ticket == generation && activeQuery == query && composing == query &&
+                        !selections.pending && !englishMode && !directInput) {
+                        showCandidates(quick, query, final = false)
                     }
+                }, 12L)
+            }
+            if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
+            val choices = decodeLatest(query, imported)
+            if (ticket != generation) return@decode
+            main.post {
+                if (ticket != generation || englishMode || directInput) return@post
+                activeQuery = null
+                if (selections.pending && selections.query(composing) == query) {
+                    val choice = choices.firstOrNull() ?: PinyinComposer.Choice(query, query.length)
+                    commitChoice(choice, selections.consume(choice.consumed))
+                } else if (query == composing) {
+                    showCandidates(choices, query)
                 }
-                if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
-                val choices = decodeLatest(query, imported)
-                if (ticket != generation) return@decode
-                main.post {
-                    if (ticket != generation || englishMode || directInput) return@post
-                    if (pendingSpaceQuery == query && composing.startsWith(query)) {
-                        val extra = pendingExtraSpace
-                        cancelPendingSpace()
-                        val choice = choices.firstOrNull() ?: PinyinComposer.Choice(query, query.length)
-                        commitChoice(choice)
-                        if (extra) handleSpace()
-                    } else if (query == composing) {
-                        showCandidates(choices, query)
-                    }
-                }
-            })
-        }
-        lookupTimer = scheduled
-        main.post(scheduled)
+            }
+        })
     }
 
     private fun showCandidates(choices: List<PinyinComposer.Choice>, raw: String, final: Boolean = true) {
@@ -1660,7 +1766,7 @@ class JarvisImeService : InputMethodService() {
      * Partial selection commits the selected Chinese word, then keeps unconsumed
      * pinyin in the composing region, so continuous typing remains possible.
      */
-    private fun commitChoice(choice: PinyinComposer.Choice) {
+    private fun commitChoice(choice: PinyinComposer.Choice, spaces: String = "") {
         if (learnEnabled && !privateField() && choice.text != composing &&
             choice.text.any { it in '\u3400'..'\u9fff' }) {
             synchronized(learning) {
@@ -1671,14 +1777,14 @@ class JarvisImeService : InputMethodService() {
             }
         }
         if (choice.consumed >= composing.length) {
-            commitText(convert(choice.text))
+            commitText(convert(choice.text) + spaces)
             return
         }
         val remaining = composing.drop(choice.consumed)
         val connection = currentInputConnection ?: return
         connection.beginBatchEdit()
         try {
-            connection.commitText(convert(choice.text), 1)
+            connection.commitText(convert(choice.text) + spaces, 1)
             composing = remaining
             connection.setComposingText(remaining, 1)
         } finally { connection.endBatchEdit() }
@@ -1686,9 +1792,9 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun clearCandidates() {
-        cancelPendingSpace()
+        selections.clear()
         if (!::candidateRow.isInitialized) return
-        lookupTimer?.let { main.removeCallbacks(it) }
+        activeQuery = null
         generation++
         candidateFuture?.cancel(true)
         decoder.queue.clear()
@@ -1706,7 +1812,7 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun deleteCharacter() {
-        cancelPendingSpace()
+        selections.clear()
         cancelInlineVoice()
         if (composing.isNotEmpty() && !englishMode) {
             composing = composing.dropLast(1)
@@ -1732,18 +1838,16 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun handleEnter() {
-        cancelPendingSpace()
         if (composing.isNotEmpty()) {
             handleSpace()
             return
         }
         val action = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)
             ?: EditorInfo.IME_ACTION_NONE
-        if (action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED) {
-            currentInputConnection?.performEditorAction(action)
-        } else {
-            sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_ENTER)
-        }
+        val allowAction = ((currentInputEditorInfo?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0
+        if (allowAction && action != EditorInfo.IME_ACTION_NONE && action != EditorInfo.IME_ACTION_UNSPECIFIED &&
+            currentInputConnection?.performEditorAction(action) == true) return
+        sendDownUpKeyEvents(android.view.KeyEvent.KEYCODE_ENTER)
     }
 
     private fun launchVoiceInput() {
@@ -1798,11 +1902,13 @@ class JarvisImeService : InputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        endPress(false)
+        if (watchingClipboard) stopClipboardWatch()
         cancelInlineVoice()
         stopDeleteRepeat()
-        cancelPendingSpace()
+        selections.clear()
         generation++
-        lookupTimer?.let { main.removeCallbacks(it) }
+        activeQuery = null
         candidateFuture?.cancel(true)
         decoder.queue.clear()
         composing = ""
@@ -1812,12 +1918,16 @@ class JarvisImeService : InputMethodService() {
         shifted = false
         val type = attribute?.inputType ?: InputType.TYPE_NULL
         val klass = type and InputType.TYPE_MASK_CLASS
+        editorClass = klass
+        if (klass == InputType.TYPE_CLASS_NUMBER || klass == InputType.TYPE_CLASS_PHONE ||
+            klass == InputType.TYPE_CLASS_DATETIME) panel = 3
         val variation = type and InputType.TYPE_MASK_VARIATION
         directInput = klass == InputType.TYPE_CLASS_NUMBER || klass == InputType.TYPE_CLASS_PHONE ||
             klass == InputType.TYPE_CLASS_DATETIME || (klass == InputType.TYPE_CLASS_TEXT &&
             variation in listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD,
                 InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
-                InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_URI))
+                InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS,
+                InputType.TYPE_TEXT_VARIATION_URI))
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
@@ -1830,23 +1940,25 @@ class JarvisImeService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        endPress(false)
         stopClipboardWatch()
         cancelInlineVoice()
         stopDeleteRepeat()
-        generation++
-        lookupTimer?.let { main.removeCallbacks(it) }
-        candidateFuture?.cancel(true)
-        decoder.queue.clear()
+        composing = ""
+        strokeGeneration++
+        clearCandidates()
         super.onFinishInputView(finishingInput)
     }
 
     override fun onDestroy() {
+        endPress(false)
         stopClipboardWatch()
         stopDeleteRepeat()
         cancelInlineVoice()
         inlineVoice.close()
+        generation++
         candidateFuture?.cancel(true)
-        lookupTimer?.let { main.removeCallbacks(it) }
+        activeQuery = null
         learningSave?.let { main.removeCallbacks(it) }
         if (learnEnabled) {
             val snapshot = synchronized(learning) { HashMap(learning) }

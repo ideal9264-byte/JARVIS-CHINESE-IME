@@ -15,8 +15,8 @@ android {
         applicationId = "com.jarvis.ime"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "2.3.0-dev"
+        versionCode = 14
+        versionName = "2.3.1-dev"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -77,6 +77,7 @@ tasks.named("preBuild").configure { dependsOn(downloadCharacterPinyinDictionary)
 dependencies {
     implementation(files("libs/sherpa-onnx-2.0.4.aar").builtBy("prepareWhisperRuntime"))
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }
 
 

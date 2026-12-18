@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 
 out = Path("build/ime-smoke")
 out.mkdir(parents=True, exist_ok=True)
-pkg = "com.jarvis.ime.v26.preview"
+pkg = "com.jarvis.ime.v27.preview"
 
 def adb(*args):
     return subprocess.check_output(["adb", *map(str, args)], timeout=35)

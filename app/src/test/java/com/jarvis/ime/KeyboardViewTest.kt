@@ -139,7 +139,8 @@ class KeyboardViewTest {
 
     @Test fun splitPinyinAndOpenCandidatesWithoutLosingTheEditor() {
         tap("N"); tap("I"); tap("分词"); tap("H"); tap("A"); tap("O")
-        assertEquals("ni'hao", text())
+        assertEquals("", text())
+        assertEquals("ni'hao", key("ni'hao").text.toString())
         awaitUi { visible().filterIsInstance<TextView>().any { it.text.toString() == "你好" } }
         visible().first { it.contentDescription == "展开候选" }.performClick()
         assertTrue(visible().any { it is android.widget.GridView })
@@ -157,7 +158,8 @@ class KeyboardViewTest {
         tap("H"); tap("A"); tap("O")
         awaitUi { visible().filterIsInstance<TextView>().any { it.text.toString() == "你好" } }
         touch(original, MotionEvent.ACTION_UP)
-        assertEquals("nihao", text())
+        assertEquals("", text())
+        assertTrue(key("ni'hao").isEnabled)
         tap("你好")
         assertEquals("你好", text())
     }
@@ -190,8 +192,60 @@ class KeyboardViewTest {
         for (letter in "NIHAO") tap(letter.toString())
         awaitUi { visible().filterIsInstance<TextView>().any { it.text.toString() == "你" } }
         tap("你")
-        assertEquals("你hao", text())
+        assertEquals("", text())
+        assertTrue(key("你hao").isEnabled)
         tap("空格")
         awaitUi { text() == "你好" }
+    }
+
+    private fun tool(name: String) = visible().first { it.contentDescription == name }.performClick()
+    private fun type(raw: String) { raw.uppercase().forEach { tap(it.toString()) } }
+
+    @Test fun partialWordsStayEditableUntilFinalSelection() {
+        type("wodege")
+        assertEquals("", text())
+        assertTrue(key("wo'de'ge").isEnabled)
+        awaitUi { visible().any { it is TextView && it.text.toString() == "我的" } }
+        tap("我的")
+        assertEquals("", text())
+        assertTrue(key("我的ge").isEnabled)
+        tap("⌫")
+        assertTrue(key("wo'de'ge").isEnabled)
+        awaitUi { visible().any { it is TextView && it.text.toString() == "我的" } }
+        tap("我的")
+        awaitUi { visible().any { it is TextView && it.text.toString() == "哥" } }
+        tap("哥")
+        assertEquals("我的哥", text())
+        assertTrue(key("换行").isEnabled)
+    }
+
+    @Test fun menuAndKeypadChangesKeepTheSameEditorHeight() {
+        val target = root.height
+        fun checkSize() {
+            root.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+            assertEquals(target,root.measuredHeight)
+        }
+        tool("菜单"); checkSize()
+        tool("下一页"); checkSize()
+        tool("键盘调节"); checkSize()
+        service.onFinishInputView(false)
+        focus(InputType.TYPE_CLASS_TEXT)
+        tool("菜单"); tool("键盘选择"); checkSize()
+        tool("双拼键盘"); type("nihc"); tap("空格")
+        awaitUi { text() == "你好" }
+        tool("菜单"); tool("键盘选择"); tool("拼音9键"); checkSize()
+        tap("6 MNO"); tap("4 GHI"); tap("空格")
+        awaitUi { text() == "你好你" }
+    }
+
+    @Test fun segmentationPreservesExplicitBoundariesAndIncompleteFinals() {
+        assertEquals("wo'de'ge", Readings.display("wodege"))
+        assertEquals("zhe'cai's", Readings.display("zhecais"))
+        assertEquals("gen'zhe'xue", Readings.display("genzhexue"))
+        assertEquals("ni'hao", Readings.display("ni'hao"))
+        assertEquals("xi'an", Readings.display("xi'an"))
+        assertEquals("xian", Readings.display("xian"))
+        assertEquals("nihao",Readings.doubleParts("nihc").joinToString(""))
     }
 }

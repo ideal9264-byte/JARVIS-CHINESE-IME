@@ -123,7 +123,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Build debug APK
-        run: gradle testDebugUnitTest assembleDebug
+        run: gradle testDebugUnitTest assembleDebug assembleRelease
       - name: Summarize automated quality results
         if: always()
         run: |
@@ -159,6 +159,19 @@ jobs:
           name: JARVIS-Chinese-IME-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IME-unsigned
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+      - name: Collect the Android SDK signing utility for offline release signing
+        run: |
+          cp "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" apksigner.jar
+          sha256sum apksigner.jar app/build/outputs/apk/release/app-release-unsigned.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IME-sdk-signer
+          path: apksigner.jar
       - name: Verify and type on an Android 15 emulator
         if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[emulator]')
         timeout-minutes: 12

@@ -13,12 +13,12 @@ android {
     testOptions.unitTests.isIncludeAndroidResources = true
 
     defaultConfig {
-        applicationId = "com.jarvis.ime"
-        manifestPlaceholders["imeName"] = "JARVIS 中文输入法"
+        applicationId = "com.jarvis.ime.v24"
+        manifestPlaceholders["imeName"] = "JARVIS 中文输入法 2.4"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "2.3.2-dev"
+        versionCode = 16
+        versionName = "2.4.0"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -170,3 +170,23 @@ android.sourceSets.getByName("main").assets.setSrcDirs(listOf(
 ))
 android.androidResources.noCompress += "jidx"
 tasks.named("preBuild").configure { dependsOn(":dictionary:packPinyin", prepareImeAssets) }
+
+// The table remains unmodified and carries its own source and license.
+val downloadWubi by tasks.registering {
+    val root = "https://raw.githubusercontent.com/rime/rime-wubi/3c3ae84262477f41dadb20aff6bc2b39fa3b38de/"
+    val assets = file("src/main/assets")
+    val dictionary = assets.resolve("wubi86.dict.yaml")
+    val license = assets.resolve("rime-wubi-LICENSE.txt")
+    outputs.files(dictionary, license)
+    doLast {
+        assets.mkdirs()
+        for ((name,dest) in listOf("wubi86.dict.yaml" to dictionary, "LICENSE" to license)) {
+            URL(root + name).openStream().use { input ->
+                dest.outputStream().use { out -> input.copyTo(out) }
+            }
+        }
+        check(dictionary.length() > 100000L)
+        assets.resolve("rime-wubi-SOURCE.txt").writeText(root + "wubi86.dict.yaml\n")
+    }
+}
+prepareImeAssets.configure { dependsOn(downloadWubi) }

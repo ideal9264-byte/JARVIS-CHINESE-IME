@@ -54,10 +54,10 @@ adb shell settings put global animator_duration_scale 0
 adb shell wm size 1080x2340
 adb shell wm density 420
 adb shell settings put secure show_ime_with_hard_keyboard 1
-ime=com.jarvis.ime.preview/com.jarvis.ime.JarvisImeService
+ime=com.jarvis.ime.v24.preview/com.jarvis.ime.JarvisImeService
 adb shell ime enable "$ime"
 adb shell ime set "$ime"
-adb shell am start -W -n com.jarvis.ime.preview/com.jarvis.ime.MainActivity
+adb shell am start -W -n com.jarvis.ime.v24.preview/com.jarvis.ime.MainActivity
 sleep 2
 python3 ci/ime-smoke.py || {
   adb exec-out screencap -p >build/ime-smoke/failure.png

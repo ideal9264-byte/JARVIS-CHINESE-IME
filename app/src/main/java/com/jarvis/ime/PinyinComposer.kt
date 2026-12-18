@@ -393,7 +393,13 @@ class PinyinComposer(
 
         val exactSentence = paths.filter { it.consumed == key.length && it.abbreviated == 0 }
             .map { Choice(it.text, it.consumed) }
-        val result = exactSentence.take(3) + corrections.take(3) + repaired.take(3) +
+        // Place word boundaries within thumb reach. Abbreviated completions
+        // must not push a useful complete prefix past the visible strip.
+        val boundary = prefix.filter { it.consumed >= 2 && it.text in exact(key.take(it.consumed)) }
+            .distinctBy { it.consumed }.take(2)
+        val primary = exactSentence.take(2) + corrections.take(2) + repaired.take(2) +
+            direct.take(2) + complete.take(2) + combined.take(1)
+        val result = primary.distinct().take(2) + boundary + exactSentence.take(3) + corrections.take(3) + repaired.take(3) +
             direct.take(5) + complete.take(4) + combined.filter { it.consumed == key.length }.take(8) +
             direct.drop(5).take(20) + prefix.take(10) + direct + corrections + combined
         return result.asSequence().distinctBy { it.text to it.consumed }

@@ -24,7 +24,7 @@ def field():
     sh("uiautomator", "dump", "/sdcard/ime-smoke.xml")
     tree = ET.fromstring(adb("exec-out", "cat", "/sdcard/ime-smoke.xml"))
     return next(node for node in tree.iter("node")
-                if node.get("package") == "com.jarvis.ime.preview"
+                if node.get("package") == "com.jarvis.ime.v24.preview"
                 and node.get("class") == "android.widget.EditText")
 
 def tap(x, y):
@@ -40,9 +40,9 @@ w, h, fmt = struct.unpack_from("<III", raw)
 assert w == 1080 and fmt in (1, 2), (w, h, fmt)
 offset = len(raw) - w * h * 4
 assert offset in (12, 16), offset
-density = 420 / 160
-step = int(55 * density)
-inset = int(4 * density)
+density = w / 360
+step = int(53 * density)
+inset = round(2.35 * density)
 
 def x_at(fraction):
     return round(inset + fraction * (w - 2 * inset))
@@ -72,22 +72,22 @@ def letter(c):
             continue
         i = labels.index(c) + .5
         if row == 1:
-            pad = int(15 * density)
+            pad = int(17.75 * density)
             tap(inset + pad + (w - 2 * inset - 2 * pad) * i / 9, first + step)
         else:
-            press(i / 10 if row == 0 else (i + 1.4) / 9.8, row)
+            press(i / 10 if row == 0 else (i + 1.5) / 10, row)
         return
 
 for c in "nihao":
     letter(c)
 time.sleep(.4)
 shot("candidates")
-tap(x_at(.95), first - 42 * density)
+tap(x_at(.95), first - 44 * density)
 time.sleep(.3)
 shot("expanded")
 press(.09, 0)
 time.sleep(.2)
-press(.77, 3)
+press(.735, 3)
 letter("a")
 letter("b")
 press(.08, 3)
@@ -96,7 +96,7 @@ shot("numbers")
 press(.05, 0)
 press(.15, 0)
 press(.08, 3)
-press(.77, 3)
+press(.735, 3)
 for c in "zhongguo":
     letter(c)
 press(.49, 3)

@@ -78,7 +78,13 @@ def letter(c):
             press(i / 10 if row == 0 else (i + 1.5) / 10, row)
         return
 
-for c in "nihao":
+# Hold N long enough to capture the magnifier, then complete nihao.
+nx, ny = x_at(.7), first + 2 * step
+hold = subprocess.Popen(["adb", "shell", "input", "swipe", str(nx), str(ny), str(nx), str(ny), "960"])
+time.sleep(.5)
+shot("press")
+assert hold.wait(timeout=6) == 0
+for c in "ihao":
     letter(c)
 time.sleep(.4)
 shot("candidates")
@@ -158,7 +164,11 @@ shot("menu")
 sh("input", "swipe", 855, first+step, 138, first+step, 260)
 time.sleep(.45)
 shot("second-page")
-menu()
+tap(x_at(.825), first + step * .57)
+time.sleep(.5)
+shot("resize")
+tap(x_at(.75), first + step * .93)
+time.sleep(.55)
 sh("input", "swipe", 824, bar_y, 171, bar_y, 325)
 time.sleep(.65)
 shot("rail")
@@ -168,9 +178,15 @@ shot("layouts")
 menu()
 time.sleep(.35)
 shot("back")
+# Verify that the keyboard returned to the editor, not merely to a menu.
+for c in "zheshisha":
+    letter(c)
+press(.49, 3)
+time.sleep(.6)
+shot("final")
 sh("input", "keyevent", "BACK")
 time.sleep(.5)
 actual = field().get("text")
-assert actual == "你好ab12中国你好十这是啥输入法懂了吗OK啥玩意", repr(actual)
+assert actual == "你好ab12中国你好十这是啥输入法懂了吗OK啥玩意这是啥", repr(actual)
 assert "Offline dictionary load failed" not in sh("logcat", "-d", "-s", "JarvisIME")
 print("Installed APK, selected IME and typed:", actual)

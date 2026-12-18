@@ -74,6 +74,9 @@ class JarvisImeService : InputMethodService() {
     private var keyFont = 20
     private var keyGap = 2
     private var keyboardWidth = 100
+    private var bottomLift = 0
+    private lateinit var deck: FrameLayout
+    private var adjustment: SizeOverlay? = null
     private var emojiCategory = 0
     private val recentEmoji = ArrayList<String>()
     private val emojiPages = listOf(
@@ -147,7 +150,7 @@ class JarvisImeService : InputMethodService() {
     private fun saveSettings() {
         prefs.edit().putBoolean("nine", nineKey).putInt("hand", singleHand)
             .putInt("height", keyHeight).putInt("font", keyFont).putInt("gap", keyGap)
-            .putInt("width", keyboardWidth).putBoolean("haptic", haptic)
+            .putInt("lift", bottomLift).putInt("width", keyboardWidth).putBoolean("haptic", haptic)
             .putBoolean("sound", sound).putBoolean("traditional", traditional)
             .putBoolean("suggest", superSuggest).putBoolean("autosend", autoSend)
             .putBoolean("learn", learnEnabled).putBoolean("clipHistory", clipboardHistory)
@@ -161,6 +164,7 @@ class JarvisImeService : InputMethodService() {
         keyFont = prefs.getInt("font", 20).coerceIn(14, 26)
         keyGap = prefs.getInt("gap", 2).coerceIn(1, 5)
         keyboardWidth = prefs.getInt("width", 100).coerceIn(65, 100)
+        bottomLift = prefs.getInt("lift", 0).coerceIn(0,85)
         recentEmoji.clear()
         runCatching {
             val a = JSONArray(prefs.getString("recent_emoji", "[]") ?: "[]")
@@ -604,7 +608,7 @@ class JarvisImeService : InputMethodService() {
 
         val root = KeyboardSurface(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(3), 0, dp(3), dp(44))
+            setPadding(dp(3), 0, dp(3), dp(44 + bottomLift))
             setBackgroundColor(SURFACE)
         }
         keyboardSurface = root
@@ -694,7 +698,11 @@ class JarvisImeService : InputMethodService() {
         root.addView(more, LinearLayout.LayoutParams(-1, 4 * dp(keyHeight + 6)))
         renderKeyboard()
         clearCandidates()
-        return root
+        adjustment = null
+        deck = FrameLayout(this).apply {
+            addView(root, FrameLayout.LayoutParams(-1, -2))
+        }
+        return deck
     }
 
     private fun collapseCandidates() {
@@ -1484,7 +1492,8 @@ class JarvisImeService : InputMethodService() {
             "常用语" -> switchPanel(8)
             "剪贴板" -> switchPanel(5)
             "定制工具栏" -> switchPanel(10)
-            "键盘调节", "单手模式" -> switchPanel(11)
+            "键盘调节" -> showAdjustment()
+            "单手模式" -> switchPanel(11)
             "更多设置" -> switchPanel(9)
             "帮助与反馈" -> switchPanel(12)
             "繁体输入" -> {
@@ -1765,6 +1774,50 @@ class JarvisImeService : InputMethodService() {
         simpleAction("恢复默认") { toolbarItems = all; saveSettings(); populateToolbar(); renderKeyboard() }
     }
 
+    private fun showAdjustment() {
+        switchPanel(0)
+        if (adjustment != null) return
+        val initial = SizeOverlay.Geometry(keyHeight, keyboardWidth, singleHand, bottomLift)
+        val layer = SizeOverlay(this, initial, { geometry ->
+            val pitch = dp(geometry.row + 6)
+            val visibleWidth = if (geometry.hand == 0) geometry.width else minOf(80,geometry.width)
+            val gap = panelHost.width * (100-visibleWidth) / 100
+            val left = when (geometry.hand) { 1 -> 0; 2 -> gap; else -> gap/2 }
+            panelHost.setPadding(left,0,gap-left,0)
+            panelHost.minimumHeight = pitch * 4
+            keyboardSurface.setPadding(dp(3),0,dp(3),dp(44 + geometry.lift))
+            for (i in 0 until keyArea.childCount) {
+                val row = keyArea.getChildAt(i) as? LinearLayout ?: continue
+                for (j in 0 until row.childCount) {
+                    val key = row.getChildAt(j) as? Keycap ?: continue
+                    if (key.layoutParams.height != pitch) {
+                        key.layoutParams.height = pitch
+                        key.requestLayout()
+                    }
+                }
+            }
+            adjustment?.let { it.layoutParams.height = pitch*4+dp(57); it.requestLayout() }
+        }, { geometry ->
+            keyHeight = geometry.row
+            keyboardWidth = geometry.width
+            singleHand = geometry.hand
+            bottomLift = geometry.lift
+            saveSettings()
+            closeAdjustment()
+        })
+        adjustment = layer
+        deck.addView(layer, FrameLayout.LayoutParams(-1,deckHeight()))
+    }
+
+    private fun closeAdjustment() {
+        val layer = adjustment ?: return
+        adjustment = null
+        deck.removeView(layer)
+        keyboardSurface.setPadding(dp(3),0,dp(3),dp(44 + bottomLift))
+        sizeStamp = -1
+        renderKeyboard()
+    }
+
     private fun renderSizeSettings() {
         header("键盘调节 / 单手模式")
         fun adjustment(name: String, value: Int, minimum: Int, maximum: Int, apply: (Int) -> Unit) {
@@ -1798,7 +1851,8 @@ class JarvisImeService : InputMethodService() {
         }
         keyArea.addView(hands)
         simpleAction("恢复默认尺寸") {
-            keyHeight = 49; keyboardWidth = 100; keyFont = 20; keyGap = 2; singleHand = 0
+            keyHeight = 49; keyboardWidth = 100; keyFont = 20; keyGap = 2; singleHand = 0; bottomLift = 0
+            keyboardSurface.setPadding(dp(3),0,dp(3),dp(44))
             saveSettings(); renderKeyboard()
         }
         simpleAction("返回键盘预览") { switchPanel(0) }
@@ -2315,6 +2369,7 @@ class JarvisImeService : InputMethodService() {
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        closeAdjustment()
         endPress(false)
         if (watchingClipboard) stopClipboardWatch()
         cancelInlineVoice()
@@ -2358,6 +2413,7 @@ class JarvisImeService : InputMethodService() {
 
     override fun onFinishInputView(finishingInput: Boolean) {
         endPress(false)
+        closeAdjustment()
         stopClipboardWatch()
         cancelInlineVoice()
         stopDeleteRepeat()
@@ -2373,6 +2429,7 @@ class JarvisImeService : InputMethodService() {
 
     override fun onDestroy() {
         endPress(false)
+        closeAdjustment()
         stopClipboardWatch()
         stopDeleteRepeat()
         cancelInlineVoice()

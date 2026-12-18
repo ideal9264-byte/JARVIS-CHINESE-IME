@@ -249,4 +249,53 @@ class KeyboardViewTest {
         assertEquals("dong'le'ma", PinyinDisplay.format("donglema"))
         assertEquals("ok", PinyinDisplay.format("ok"))
     }
+
+    private fun control(name: String) {
+        val button = visible().first { it.contentDescription == name && it.isClickable }
+        assertTrue(button.performClick())
+        measureAgain()
+    }
+
+    private fun measureAgain() {
+        root.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+    }
+
+    @Test fun stableKeyboardHeightAcrossMenusAndHandwriting() {
+        val initial = root.measuredHeight
+        control("菜单")
+        assertEquals(initial, root.measuredHeight)
+        control("下一页")
+        assertEquals(initial, root.measuredHeight)
+        control("键盘调节")
+        assertEquals(initial, root.measuredHeight)
+        tap("重置"); tap("确认")
+        measureAgain()
+        assertEquals(initial, root.measuredHeight)
+        control("手写找字")
+        assertEquals(initial, root.measuredHeight)
+        tap("←")
+        control("常用语")
+        assertEquals(initial, root.measuredHeight)
+        tap("剪贴板")
+        measureAgain()
+        assertEquals(initial, root.measuredHeight)
+        control("返回")
+        assertEquals(initial, root.measuredHeight)
+        assertEquals("", text())
+    }
+
+    @Test fun layoutPickerChangesNineKeyAndBackWithoutStaleLatinText() {
+        control("键盘选择")
+        control("拼音9键")
+        tap("6 MNO"); tap("4 GHI")
+        tap("空格")
+        awaitUi { text() == "你" }
+        control("键盘选择")
+        control("拼音26键")
+        typeLetters("hao")
+        tap("空格")
+        awaitUi { text() == "你好" }
+    }
 }

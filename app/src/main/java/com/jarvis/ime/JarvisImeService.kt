@@ -2179,7 +2179,13 @@ class JarvisImeService : InputMethodService() {
         candidatesSelectable = false
         candidatesFinal = false
         expand.visibility = View.INVISIBLE
-        if (candidateQuery != query && candidateScroll.alpha != .45f) candidateScroll.alpha = .45f
+        // Keep the row visually steady while decoding, but make stale cells
+        // unfocusable as selectable controls until a fresh result replaces them.
+        if (candidateScroll.alpha != .45f) candidateScroll.alpha = .45f
+        for (i in 0 until candidateRow.childCount) {
+            val cell = candidateRow.getChildAt(i)
+            if (cell.visibility == View.VISIBLE) cell.isEnabled = false
+        }
         toolbar.visibility = View.GONE
         candidatePanel.visibility = View.VISIBLE
         candidateFuture?.cancel(true)

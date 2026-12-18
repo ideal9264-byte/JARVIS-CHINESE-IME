@@ -64,6 +64,10 @@ test_apk=app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 log=build/ime-smoke/typing.txt
 capture_failure() {
   adb exec-out screencap -p >build/ime-smoke/failure.png || true
+  for shot in prefix-before.png prefix-after.png failure-live.png; do
+    adb exec-out run-as com.jarvis.ime.v26.preview cat "files/$shot" >"build/ime-smoke/$shot" || rm -f "build/ime-smoke/$shot"
+  done
+  adb shell dumpsys window windows | grep -E "mCurrentFocus|mInputMethodWindow|touchableRegion" | tail -35 || true
   adb logcat -d -b crash | tail -100 || true
   adb logcat -d -s JarvisIME | tail -50 || true
 }

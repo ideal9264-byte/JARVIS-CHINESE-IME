@@ -88,6 +88,28 @@ jobs:
           echo "APK download URL $url"
           curl --proto '=https' --proto-redir '=https' --retry 4 --retry-all-errors --retry-delay 3 --max-time 60 -fsSL "$url" -o downloaded.apk
           echo "$EXPECTED  downloaded.apk" | sha256sum -c -
+      - name: Offer a standard ZIP download for file managers
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v2.3.2-preview
+          APK: JARVIS-IME-2.3.2-preview.apk
+          ARCHIVE: JARVIS-IME-2.3.2-preview.zip
+        run: |
+          set -euo pipefail
+          zip -q -X "$ARCHIVE" "$APK"
+          unzip -tq "$ARCHIVE"
+          if ! gh release view "$TAG" --repo "$GH_REPO" --json assets --jq '.assets[].name' | grep -Fxq "$ARCHIVE"; then
+            gh release upload "$TAG" "$ARCHIVE" --repo "$GH_REPO"
+          fi
+          url=$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '.assets[] | select(.name == "JARVIS-IME-2.3.2-preview.zip") | .browser_download_url')
+          echo "ZIP download URL $url"
+          curl --proto '=https' --proto-redir '=https' --retry 4 --retry-all-errors --retry-delay 3 --max-time 60 -fsSL -D response-headers.txt "$url" -o saved.zip
+          grep -iE '^(content-disposition|content-type|content-length):' response-headers.txt | tail -5
+          test "$(unzip -Z1 saved.zip)" = "$APK"
+          unzip -p saved.zip "$APK" > extracted.apk
+          cmp downloaded.apk extracted.apk
+          sha256sum saved.zip extracted.apk
   build:
     if: "!startsWith(github.event.head_commit.message, '[retest ') && !startsWith(github.event.head_commit.message, '[preview-2.3.2]')"
     runs-on: ubuntu-latest

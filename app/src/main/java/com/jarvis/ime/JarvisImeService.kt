@@ -2027,6 +2027,7 @@ class JarvisImeService : InputMethodService() {
     @Volatile private var generation = 0
     private var candidateQuery = ""
     private var candidateFuture: java.util.concurrent.Future<*>? = null
+    private var enqueueDecode: Runnable? = null
     // Decoder-owned bounded cache. A dictionary or preference change invalidates it.
     private val decodedCache = object : LinkedHashMap<String, List<PinyinComposer.Choice>>(64, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<PinyinComposer.Choice>>?): Boolean = size > 64
@@ -2177,13 +2178,18 @@ class JarvisImeService : InputMethodService() {
         decoder.queue.clear()
         if (decoder.isShutdown) return
         activeQuery = query
+        enqueueDecode?.let { main.removeCallbacks(it) }
+        enqueueDecode = null
         val imported = importedWords
         if (scheme == 2 && wubi == null) {
             activeQuery = null
             prepareWubi()
             return
         }
-        candidateFuture = decoder.submit(Runnable decode@ {
+        val enqueue = Runnable {
+          if (ticket != generation || decoder.isShutdown) return@Runnable
+          enqueueDecode = null
+          candidateFuture = decoder.submit(Runnable decode@ {
             if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
             // A direct preview is useful only if the final ranking misses a frame.
             if (scheme == 0 && !learnEnabled && query.length in 2..18 && query.all { it in 'a'..'z' }) {
@@ -2211,7 +2217,12 @@ class JarvisImeService : InputMethodService() {
                     showCandidates(choices, query)
                 }
             }
-        })
+          })
+        }
+        enqueueDecode = enqueue
+        // Keep preedit immediate; avoid starting a stale decode on each tap
+        // during a burst. Space still uses the current query.
+        if (selections.pending) enqueue.run() else main.postDelayed(enqueue, 16L)
     }
 
     private fun showCandidates(choices: List<PinyinComposer.Choice>, raw: String, final: Boolean = true) {
@@ -2326,6 +2337,8 @@ class JarvisImeService : InputMethodService() {
         updateShiftLabel()
         activeQuery = null
         generation++
+        enqueueDecode?.let { main.removeCallbacks(it) }
+        enqueueDecode = null
         candidateFuture?.cancel(true)
         decoder.queue.clear()
         candidateQuery = ""

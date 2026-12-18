@@ -352,6 +352,8 @@ class PinyinComposer(
                 if (result.size < limit && word != key && word !in result)
                     result[word] = Choice(word, length)
             }
+            full.take(2).forEach { offer(it, key.length) }
+            nearbyChoices(key, ::exact).take(2).forEach { offer(it.text, it.consumed) }
             full.take(6).forEach { offer(it, key.length) }
             for (end in minOf(key.length - 1, 20) downTo 1) {
                 if (end == 1 && key[0] !in "aoe") continue
@@ -393,11 +395,13 @@ class PinyinComposer(
 
         val exactSentence = paths.filter { it.consumed == key.length && it.abbreviated == 0 }
             .map { Choice(it.text, it.consumed) }
+        val exactAdjacent = if (exactSentence.isNotEmpty()) nearbyChoices(key, ::exact)
+            .filter { fix -> exactSentence.none { it.text == fix.text } } else emptyList()
         // Place word boundaries within thumb reach. Abbreviated completions
         // must not push a useful complete prefix past the visible strip.
         val boundary = prefix.filter { it.consumed >= 2 && it.text in exact(key.take(it.consumed)) }
             .distinctBy { it.consumed }.take(2)
-        val primary = exactSentence.take(2) + corrections.take(2) + repaired.take(2) +
+        val primary = exactSentence.take(1) + exactAdjacent.take(1) + exactSentence.drop(1).take(1) + corrections.take(2) + repaired.take(2) +
             direct.take(2) + complete.take(2) + combined.take(1)
         val result = primary.distinct().take(2) + boundary + exactSentence.take(3) + corrections.take(3) + repaired.take(3) +
             direct.take(5) + complete.take(4) + combined.filter { it.consumed == key.length }.take(8) +
@@ -437,6 +441,24 @@ class PinyinComposer(
         }
         return (best.map { Choice(it.text, key.length) } + prefixes)
             .filter { it.text != key }.distinct().take((count - 1).coerceAtLeast(0)) + Choice(key, key.length)
+    }
+
+    // Keep the literal valid reading first. When physically adjacent keys
+    // produce another valid reading, expose a cheap whole-word correction
+    // as an alternative rather than silently replacing user input.
+    private fun nearbyChoices(key: String, lookupExact: (String) -> List<String>): List<Choice> {
+        if (!enableCorrection || key.length !in 4..14 || key.none { it in "aeiouv" }) return emptyList()
+        val variants = LinkedHashSet<String>()
+        for (i in key.indices) {
+            val near = adjacentKeys[key[i]].orEmpty()
+            for (c in near) variants.add(key.substring(0, i) + c + key.substring(i + 1))
+            if (i < key.lastIndex && key[i] != key[i + 1])
+                variants.add(key.substring(0, i) + key[i + 1] + key[i] + key.substring(i + 2))
+        }
+        return variants.asSequence().takeWhile { !Thread.currentThread().isInterrupted }
+            .flatMap { lookupExact(it).take(1).asSequence() }
+            .distinct().sortedByDescending(frequency).take(3)
+            .map { Choice(it, key.length) }.toList()
     }
 
     private fun repairSentence(key: String, lookupExact: (String) -> List<String>): List<Choice> {
@@ -543,6 +565,16 @@ class PinyinComposer(
     }
 
     companion object {
+        private val adjacentKeys: Map<Char, List<Char>> = buildMap {
+            val points = HashMap<Char, Pair<Int, Int>>()
+            listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").forEachIndexed { y, row ->
+                row.forEachIndexed { x, c -> points[c] = (x * 2 + y) to y }
+            }
+            for ((key, here) in points) put(key, points.filter { (other, there) ->
+                key != other && kotlin.math.abs(here.first - there.first) <= 2 &&
+                    kotlin.math.abs(here.second - there.second) <= 1
+            }.keys.sorted())
+        }
         fun lookupKeys(raw: String): Set<String> {
             val key = raw.lowercase(Locale.ROOT).take(80)
             return buildSet {

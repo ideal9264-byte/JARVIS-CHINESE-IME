@@ -16,6 +16,7 @@ import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /** One explicit foreground keyboard dictation session. PCM is held in RAM only. */
 class InlineWhisper(private val context: Context) {
@@ -24,6 +25,9 @@ class InlineWhisper(private val context: Context) {
         @Volatile var cancel = false
     }
     private val executor = Executors.newSingleThreadExecutor()
+    // Partial decoding must not block the microphone read loop. Only one
+    // inference is allowed per recognizer at a time (including the final decode).
+    private val previews = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var active: Session? = null
     private var engine: OfflineRecognizer? = null
@@ -32,7 +36,7 @@ class InlineWhisper(private val context: Context) {
     val busy: Boolean get() = active != null
 
     @SuppressLint("MissingPermission")
-    fun start(status: (String) -> Unit, done: (String?, String?) -> Unit) {
+    fun start(status: (String) -> Unit, partial: (String) -> Unit, done: (String?, String?) -> Unit) {
         if (closed || active != null) return
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             done(null, "请先授权麦克风")
@@ -51,6 +55,8 @@ class InlineWhisper(private val context: Context) {
         update("正在准备离线语音…")
         executor.execute {
             var recorder: AudioRecord? = null
+            var previewWork: Future<String>? = null
+            var audio: FloatArray? = null
             var result: String? = null
             var error: String? = null
             try {
@@ -96,10 +102,14 @@ class InlineWhisper(private val context: Context) {
                         maxOf(minBuffer, 6400))
                     recorder = mic
                     check(mic.state == AudioRecord.STATE_INITIALIZED) { "麦克风初始化失败" }
+                    val decoder = engine ?: error("模型未加载")
                     val samples = FloatArray(rate * 25)
+                    audio = samples
                     val chunk = ShortArray(1600)
                     var count = 0
                     var peak = 0
+                    var voicedSincePreview = false
+                    var previewAt = 0
                     mic.startRecording()
                     check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "无法开始录音" }
                     update("正在听…说完点结束")
@@ -107,22 +117,43 @@ class InlineWhisper(private val context: Context) {
                         val n = mic.read(chunk, 0, minOf(chunk.size, samples.size - count))
                         if (n < 0) error("麦克风读取失败")
                         for (i in 0 until n) {
-                            peak = maxOf(peak, kotlin.math.abs(chunk[i].toInt()))
+                            val amplitude = kotlin.math.abs(chunk[i].toInt())
+                            peak = maxOf(peak, amplitude)
+                            voicedSincePreview = voicedSincePreview || amplitude > 100
                             samples[count++] = chunk[i] / 32768f
                         }
+                        // Use the preferred SenseVoice model for interim results.
+                        // Never queue catch-up work or rerun the decoder on silence.
+                        if (dialect && !session.finish && !session.cancel && voicedSincePreview &&
+                            count - previewAt >= rate * 2 && previewWork?.isDone != false) {
+                            val snapshot = samples.copyOf(count)
+                            previewAt = count
+                            voicedSincePreview = false
+                            previewWork = previews.submit<String> {
+                                val preview = if (session.cancel || session.finish) {
+                                    snapshot.fill(0f)
+                                    ""
+                                } else decode(decoder, snapshot, rate)
+                                if (preview.isNotBlank()) main.post {
+                                    if (active === session && !session.cancel && !session.finish) partial(preview)
+                                }
+                                preview
+                            }
+                        }
                     }
+                    chunk.fill(0)
                     mic.stop()
                     mic.release()
                     recorder = null
                     if (!session.cancel && count >= 4000 && peak > 100) {
                         update("正在本地识别…")
-                        val decoder = engine ?: error("模型未加载")
-                        val stream = decoder.createStream()
-                        try {
-                            stream.acceptWaveform(samples.copyOf(count), rate)
-                            decoder.decode(stream)
-                            result = SpeechTextCleanup.clean(decoder.getResult(stream).text)
-                        } finally { stream.release() }
+                        // It is unsafe to cancel the Future and immediately reuse
+                        // the native recognizer: cancellation may not stop inference.
+                        val preview = runCatching { previewWork?.get() }.getOrNull()
+                        if (!session.cancel) {
+                            result = if (previewAt == count && !preview.isNullOrBlank()) preview
+                                else decode(decoder, samples.copyOf(count), rate)
+                        }
                     } else if (!session.cancel) error = "未检测到有效语音，请重试"
                 }
             } catch (e: Throwable) {
@@ -132,6 +163,10 @@ class InlineWhisper(private val context: Context) {
                     runCatching { mic.stop() }
                     runCatching { mic.release() }
                 }
+                audio?.fill(0f)
+                // A new session or release may already be queued on executor.
+                // Join any native inference first, even after cancel or mic error.
+                runCatching { previewWork?.get() }
             }
             main.post {
                 if (active === session) {
@@ -139,6 +174,21 @@ class InlineWhisper(private val context: Context) {
                     if (!session.cancel && !closed) done(result, error)
                 }
             }
+        }
+    }
+
+    private fun decode(decoder: OfflineRecognizer, pcm: FloatArray, rate: Int): String {
+        try {
+            val stream = decoder.createStream()
+            try {
+                stream.acceptWaveform(pcm, rate)
+                decoder.decode(stream)
+                return SpeechTextCleanup.clean(decoder.getResult(stream).text)
+            } finally {
+                stream.release()
+            }
+        } finally {
+            pcm.fill(0f)
         }
     }
 
@@ -151,7 +201,11 @@ class InlineWhisper(private val context: Context) {
         if (closed) return
         closed = true
         cancel()
-        executor.execute { runCatching { engine?.release() }; engine = null }
+        executor.execute {
+            previews.shutdown()
+            runCatching { engine?.release() }
+            engine = null
+        }
         executor.shutdown()
     }
 }

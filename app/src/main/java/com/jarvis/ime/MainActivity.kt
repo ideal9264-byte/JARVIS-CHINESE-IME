@@ -81,7 +81,7 @@ class MainActivity : Activity() {
         scroll.addView(root)
         val version = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty().substringBefore('-')
         add(label("JARVIS    /    $version", 13, blue, true))
-        add(label(if (packageName.endsWith(".preview")) "中文输入法预览版" else "中文输入法", 27, ink, true), 4)
+        add(label(if (packageName.endsWith(".preview24")) "中文输入法预览版" else "中文输入法", 27, ink, true), 4)
         status = add(label("", 15, gray), 8)
         enable = action("在系统中启用", true) {
             startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
@@ -101,7 +101,7 @@ class MainActivity : Activity() {
             imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             minLines = 2
             maxLines = 4
-            hint = "点这里，试试输入 nihao"
+            hint = "试试输入 zheshi 或 sha"
             setPadding(dp(16), dp(15), dp(16), dp(15))
         }, 9)
         val clear = add(label("清空试打内容", 14, blue).apply {
@@ -115,7 +115,7 @@ class MainActivity : Activity() {
         action("导入和管理词库") { startActivity(Intent(this, LexiconActivity::class.java)) }
         action("下载离线语音模型") { startActivity(Intent(this, VoiceModelActivity::class.java)) }
         action("语音与隐私说明") { startActivity(Intent(this, VoiceInfoActivity::class.java)) }
-        add(label("拼音和笔画可直接离线使用。语音模型按需下载，长按空格开始听写。", 13, gray), 16)
+        add(label("空格选首个候选，确定输入原字母。左右滑动工具栏可以切换键盘。语音模型按需下载，长按空格开始听写。", 13, gray), 16)
         setContentView(scroll)
         root.requestFocus()
     }

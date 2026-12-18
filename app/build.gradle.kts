@@ -17,16 +17,16 @@ android {
         manifestPlaceholders["imeName"] = "JARVIS 中文输入法"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "2.3.2-dev"
+        versionCode = 16
+        versionName = "2.4.0-preview"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     // CI debug signatures rotate. Keep the preview separate from the user's
     // previous keyboard and data, and never weaken the install signature check.
     buildTypes.getByName("debug") {
-        applicationIdSuffix = ".preview"
-        manifestPlaceholders["imeName"] = "JARVIS 输入法预览版"
+        applicationIdSuffix = ".preview24"
+        manifestPlaceholders["imeName"] = "JARVIS 输入法 2.4"
     }
     packaging.jniLibs.useLegacyPackaging = true
 

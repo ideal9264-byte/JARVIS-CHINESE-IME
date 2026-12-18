@@ -139,7 +139,8 @@ class KeyboardViewTest {
 
     @Test fun splitPinyinAndOpenCandidatesWithoutLosingTheEditor() {
         tap("N"); tap("I"); tap("分词"); tap("H"); tap("A"); tap("O")
-        assertEquals("ni'hao", text())
+        assertEquals("", text())
+        assertEquals("ni'hao", key("ni'hao").text.toString())
         awaitUi { visible().filterIsInstance<TextView>().any { it.text.toString() == "你好" } }
         visible().first { it.contentDescription == "展开候选" }.performClick()
         assertTrue(visible().any { it is android.widget.GridView })
@@ -157,7 +158,8 @@ class KeyboardViewTest {
         tap("H"); tap("A"); tap("O")
         awaitUi { visible().filterIsInstance<TextView>().any { it.text.toString() == "你好" } }
         touch(original, MotionEvent.ACTION_UP)
-        assertEquals("nihao", text())
+        assertEquals("", text())
+        assertEquals("ni'hao", key("ni'hao").text.toString())
         tap("你好")
         assertEquals("你好", text())
     }
@@ -190,8 +192,61 @@ class KeyboardViewTest {
         for (letter in "NIHAO") tap(letter.toString())
         awaitUi { visible().filterIsInstance<TextView>().any { it.text.toString() == "你" } }
         tap("你")
-        assertEquals("你hao", text())
+        assertEquals("", text())
+        assertEquals("你hao", key("你hao").text.toString())
         tap("空格")
         awaitUi { text() == "你好" }
+    }
+
+    private fun typeLetters(sequence: String) {
+        for (letter in sequence) tap(letter.uppercase())
+    }
+
+    @Test fun chooseChineseOnlyAfterPreeditWithFlexibleBackspace() {
+        typeLetters("wodege")
+        assertEquals("", text())
+        assertEquals("wo'de'ge", key("wo'de'ge").text.toString())
+        awaitUi { visible().filterIsInstance<TextView>().any { it.text.toString() == "我的" } }
+        tap("我的")
+        assertEquals("", text())
+        assertEquals("我的ge", key("我的ge").text.toString())
+        tap("⌫")
+        assertEquals("wo'de'ge", key("wo'de'ge").text.toString())
+        tap("空格")
+        awaitUi { text() == "我的哥" }
+    }
+
+    @Test fun fullPinyinAndInitialsStayLocalUntilAccepted() {
+        for ((raw, expected) in listOf("zheshi" to "这是", "sha" to "啥", "srf" to "输入法",
+                "donglema" to "懂了吗", "ok" to "OK", "shawanyi" to "啥玩意")) {
+            val before = text()
+            typeLetters(raw)
+            assertEquals(before, text())
+            tap("空格")
+            awaitUi { text() == before + expected }
+        }
+    }
+
+    @Test fun confirmKeepsTheSpellingAndSpaceAcceptsTheCandidate() {
+        typeLetters("ok")
+        tap("确定")
+        assertEquals("ok", text())
+        typeLetters("sha")
+        tap("⌫")
+        assertEquals("sh", key("sh").text.toString())
+        tap("啥")
+        assertEquals("ok啥", text())
+        assertTrue(visible().any { it.contentDescription == "菜单" })
+    }
+
+    @Test fun groupedPinyinHandlesInitialsAndManualBoundaries() {
+        assertEquals("s'r'f", PinyinDisplay.format("srf"))
+        assertEquals("sha'wan'yi", PinyinDisplay.format("shawanyi"))
+        assertEquals("xi'an", PinyinDisplay.format("xi'an"))
+        assertEquals("xi'", PinyinDisplay.format("xi'"))
+        assertEquals("zhe'shi'sha", PinyinDisplay.format("zheshisha"))
+        assertEquals("zhong'guo", PinyinDisplay.format("zhongguo"))
+        assertEquals("dong'le'ma", PinyinDisplay.format("donglema"))
+        assertEquals("ok", PinyinDisplay.format("ok"))
     }
 }

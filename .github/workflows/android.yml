@@ -214,7 +214,7 @@ jobs:
             gh release create v2.2.0-test JARVIS-IME-2.2.apk --target "${GITHUB_SHA}" --title "JARVIS IME 2.2 lightweight test" --notes "ARM64 APK; offline speech model downloaded separately in the app. Device testing pending." --prerelease
           fi
       - name: Publish verified 2.7 preview
-        if: success() && github.ref == 'refs/heads/ime-2.6' && contains(github.event.head_commit.message, '[emulator]')
+        if: success() && github.ref == 'refs/heads/ime-2.6' && contains(github.event.head_commit.message, '[emulator]') && !contains(github.event.head_commit.message, '[internal QA]')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}

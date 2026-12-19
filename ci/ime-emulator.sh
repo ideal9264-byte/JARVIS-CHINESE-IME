@@ -37,7 +37,7 @@ export ANDROID_SERIAL=emulator-5554
 adb start-server
 audio=(-no-audio)
 # Keep the guest audio device for voice tests without forwarding the host mic.
-if [[ "${IME_VOICE_SMOKE:-0}" == 1 ]]; then audio=(); fi
+if [[ "${IME_VOICE_SMOKE:-0}" == 1 ]]; then audio=(-grpc 8554 -grpc-use-token); fi
 "$ANDROID_HOME/emulator/emulator" -avd ime_ci -port 5554 -no-window "${audio[@]}" -no-snapshot \
   -no-boot-anim -gpu swiftshader_indirect -accel on -cores 2 -memory 3072 >/tmp/ime-avd.log 2>&1 &
 pid=$!
@@ -113,8 +113,36 @@ if [[ "${IME_VOICE_SMOKE:-0}" == 1 ]]; then
   adb shell svc wifi disable
   adb shell svc data disable
   adb shell input keyevent 82
-  adb shell am instrument -w -r -e mode offlineVoice "$runner" | tr -d '\r' | tee build/ime-smoke/voice-offline.txt
-  if ! grep -Fxq 'Verified offline Android microphone, silence and cancellation' build/ime-smoke/voice-offline.txt ||
+  # Obtain a public upstream Mandarin sample on the host, never from user recordings.
+  fixture=sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17
+  voice_dir=$(mktemp -d)
+  curl -fsSL --retry 2 --max-time 120 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$fixture.tar.bz2" -o "$voice_dir/upstream.tar.bz2"
+  tar -xjf "$voice_dir/upstream.tar.bz2" -C "$voice_dir" "$fixture/test_wavs/zh.wav"
+  python3 -m venv "$voice_dir/venv"
+  py="$voice_dir/venv/bin/python"
+  "$py" -m pip -q install grpcio-tools==1.76.0
+  proto="$ANDROID_HOME/emulator/lib"
+  "$py" -m grpc_tools.protoc -I "$proto" --python_out="$voice_dir" --grpc_python_out="$voice_dir" "$proto/emulator_controller.proto"
+  (
+    for ((attempt=0; attempt<300; attempt++)); do
+      if adb shell run-as com.jarvis.ime.v27.preview test -f files/voice-fixture-ready; then
+        PYTHONPATH="$voice_dir" "$py" ci/inject-voice-fixture.py "$voice_dir/$fixture/test_wavs/zh.wav"
+        adb shell run-as com.jarvis.ime.v27.preview touch files/voice-fixture-done
+        exit 0
+      fi
+      sleep 0.25
+    done
+    echo "Fixture receiver never became ready" >&2
+    exit 1
+  ) >build/ime-smoke/audio-inject.txt 2>&1 &
+  feeder=$!
+  adb shell am instrument -w -r -e mode offlineVoice -e audioFixture 1 "$runner" | tr -d '\r' | tee build/ime-smoke/voice-offline.txt
+  if ! grep -Fxq "Verified offline Mandarin dictation committed once" build/ime-smoke/voice-offline.txt; then kill "$feeder" 2>/dev/null || true; fi
+  feed_status=0
+  wait "$feeder" || feed_status=$?
+  cat build/ime-smoke/audio-inject.txt
+  if (( feed_status )) || ! grep -Fxq 'Verified offline Mandarin dictation committed once' build/ime-smoke/voice-offline.txt ||
+     ! grep -Fxq 'Verified offline Android microphone, silence and cancellation' build/ime-smoke/voice-offline.txt ||
      ! grep -Fxq 'INSTRUMENTATION_CODE: -1' build/ime-smoke/voice-offline.txt; then
     capture_failure
     exit 1

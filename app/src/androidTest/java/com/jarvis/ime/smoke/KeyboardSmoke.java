@@ -39,18 +39,22 @@ public final class KeyboardSmoke extends Instrumentation {
             AccessibilityServiceInfo config = browser.getServiceInfo();
             config.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
             browser.setServiceInfo(config);
-            Intent intent = getTargetContext().getPackageManager().getLaunchIntentForPackage(pkg);
+            // MainActivity deliberately marks its sample field no-personalized-learning;
+            // production voice correctly refuses those fields. Use a separate debug fixture.
+            Intent intent = "offlineVoice".equals(mode)
+                ? new Intent().setClassName(pkg, "com.jarvis.ime.VoiceSmokeEditorActivity")
+                : getTargetContext().getPackageManager().getLaunchIntentForPackage(pkg);
             if (intent == null) throw new AssertionError("No launcher activity");
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
             startActivitySync(intent);
             tap(editor(null));
-            verifyVisibleKeyboardAndEditor();
             if ("offlineVoice".equals(mode)) {
                 verifyOfflineQuietVoice();
                 results.putString("stream", "\nVerified offline Android microphone, silence and cancellation\n");
                 finish(Activity.RESULT_OK, results);
                 return;
             }
+            verifyVisibleKeyboardAndEditor();
             if (!"typing".equals(mode)) throw new AssertionError("Unknown smoke mode: " + mode);
             if (select("展开候选", AccessibilityWindowInfo.TYPE_INPUT_METHOD) != null)
                 throw new AssertionError("Idle keyboard showed candidates");

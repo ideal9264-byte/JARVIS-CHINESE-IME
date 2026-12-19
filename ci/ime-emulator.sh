@@ -133,6 +133,7 @@ if [[ "${IME_VOICE_SMOKE:-0}" == 1 ]]; then
     for ((attempt=0; attempt<300; attempt++)); do
       if adb shell run-as com.jarvis.ime.v27.preview test -f files/voice-fixture-ready; then
         PYTHONPATH="$voice_dir" "$py" ci/inject-voice-fixture.py "$voice_dir/$fixture/test_wavs/zh.wav"
+        sleep 0.75 # let the last virtual input buffer reach AudioRecord
         adb shell run-as com.jarvis.ime.v27.preview touch files/voice-fixture-done
         exit 0
       fi

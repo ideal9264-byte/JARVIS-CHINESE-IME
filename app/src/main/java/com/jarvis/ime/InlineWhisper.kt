@@ -113,12 +113,13 @@ class InlineWhisper(private val context: Context) {
                     var lastVoiced = -1
                     var voicedSincePreview = false
                     var previewAt = 0
+                    var previewWindow: IntRange? = null
                     // Preserve a quarter-second on both sides of detected speech.
-                    fun spokenPcm(): FloatArray {
+                    fun speechWindow(): IntRange {
                         val padding = rate / 4
                         val start = (firstVoiced - padding).coerceAtLeast(0)
                         val end = (lastVoiced + padding + 1).coerceIn(start, count)
-                        return samples.copyOfRange(start, end)
+                        return start until end
                     }
                     mic.startRecording()
                     check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "无法开始录音" }
@@ -141,8 +142,10 @@ class InlineWhisper(private val context: Context) {
                         // Never queue catch-up work or rerun the decoder on silence.
                         if (dialect && !session.finish && !session.cancel && voicedSincePreview &&
                             count - previewAt >= rate * 2 && previewWork?.isDone != false) {
-                            val snapshot = spokenPcm()
+                            val window = speechWindow()
+                            val snapshot = samples.copyOfRange(window.first, window.last + 1)
                             previewAt = count
+                            previewWindow = window
                             voicedSincePreview = false
                             previewWork = previews.submit<String> {
                                 val preview = if (session.cancel || session.finish) {
@@ -169,8 +172,9 @@ class InlineWhisper(private val context: Context) {
                         // the native recognizer: cancellation may not stop inference.
                         val preview = runCatching { previewWork?.get() }.getOrNull()
                         if (!session.cancel) {
-                            result = if (previewAt == count && !preview.isNullOrBlank()) preview
-                                else decode(decoder, spokenPcm(), rate)
+                            val window = speechWindow()
+                            result = if (previewWindow == window && !preview.isNullOrBlank()) preview
+                                else decode(decoder, samples.copyOfRange(window.first, window.last + 1), rate)
                         }
                     } else if (!session.cancel) error = "未检测到有效语音，请重试"
                 }

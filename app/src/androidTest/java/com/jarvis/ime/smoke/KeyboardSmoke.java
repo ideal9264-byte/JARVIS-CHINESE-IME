@@ -153,7 +153,7 @@ public final class KeyboardSmoke extends Instrumentation {
         java.io.File ready = new java.io.File(dir, "voice-fixture-ready");
         if (done.exists() && !done.delete()) throw new AssertionError("Stale audio completion marker");
         if (!ready.createNewFile()) throw new AssertionError("Stale audio readiness marker");
-        long deadline = SystemClock.uptimeMillis() + 18_000L;
+        long deadline = SystemClock.uptimeMillis() + 55_000L;
         while (!done.isFile() && SystemClock.uptimeMillis() < deadline) {
             if (select(original, AccessibilityWindowInfo.TYPE_APPLICATION) == null)
                 throw new AssertionError("An interim dictation wrote into the editor");

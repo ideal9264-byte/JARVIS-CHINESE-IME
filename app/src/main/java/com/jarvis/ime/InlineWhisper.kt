@@ -103,7 +103,8 @@ class InlineWhisper(private val context: Context) {
                     recorder = mic
                     check(mic.state == AudioRecord.STATE_INITIALIZED) { "麦克风初始化失败" }
                     val decoder = engine ?: error("模型未加载")
-                    val samples = FloatArray(rate * 25)
+                    val maxSeconds = 45
+                    val samples = FloatArray(rate * maxSeconds)
                     audio = samples
                     val chunk = ShortArray(1600)
                     var count = 0
@@ -167,7 +168,8 @@ class InlineWhisper(private val context: Context) {
                     mic.release()
                     recorder = null
                     if (!session.cancel && count >= 4000 && peak > 100) {
-                        update("正在本地识别…")
+                        update(if (count == samples.size && !session.finish)
+                            "已达${maxSeconds}秒，正在识别…" else "正在本地识别…")
                         // It is unsafe to cancel the Future and immediately reuse
                         // the native recognizer: cancellation may not stop inference.
                         val preview = runCatching { previewWork?.get() }.getOrNull()

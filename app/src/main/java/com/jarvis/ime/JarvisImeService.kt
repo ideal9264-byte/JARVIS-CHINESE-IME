@@ -100,8 +100,9 @@ class JarvisImeService : InputMethodService() {
     @Volatile private var superSuggest = false
     private var autoSend = false
     private val prefs by lazy { getSharedPreferences("ime_preferences", MODE_PRIVATE) }
-    private val toolbarDefaults = listOf("语音输入", "表情", "剪贴板", "手写找字", "常用语", "翻译", "繁体输入", "键盘选择")
+    private val toolbarDefaults = listOf("语音输入", "表情", "剪贴板", "手写找字", "常用语", "繁体输入", "键盘选择")
     private var toolbarItems = toolbarDefaults
+    private var toolbarEditingItem: String? = null
     private val learning = HashMap<String, Int>()
     @Volatile private var learnEnabled = false
     private var clipboardHistory = false
@@ -182,7 +183,7 @@ class JarvisImeService : InputMethodService() {
         learnEnabled = prefs.getBoolean("learn", false)
         clipboardHistory = prefs.getBoolean("clipHistory", false)
         toolbarItems = prefs.getString("toolbar", null)?.split("|")
-            ?.filter { it in toolbarDefaults } ?: toolbarDefaults
+            ?.filter { it in toolbarDefaults }?.distinct() ?: toolbarDefaults
         runCatching {
             val a = JSONArray(prefs.getString("clips", "[]") ?: "[]")
             clips.clear()
@@ -1501,8 +1502,7 @@ class JarvisImeService : InputMethodService() {
         gridHeader(0)
         val entries = if (menuPage == 0) listOf("语音输入","表情","键盘选择","智能整理",
             "常用语","剪贴板","定制工具栏","手写找字")
-        else listOf("超级联想","翻译","繁体输入","键盘调节",
-            "单手模式","说完即发","更多设置","帮助与反馈")
+        else listOf("超级联想","繁体输入","键盘调节","单手模式","更多设置","帮助与反馈")
         gridRows(entries, action = ::runMenu)
         val dots = TextView(this).apply {
             text = if (menuPage == 0) "●   ○" else "○   ●"
@@ -1537,10 +1537,6 @@ class JarvisImeService : InputMethodService() {
                 notice(if (superSuggest) "扩展候选已开启（本地词库）" else "扩展候选已关闭")
                 switchPanel(0)
             }
-            "说完即发" -> {
-                autoSend = !autoSend; saveSettings()
-                notice(if (autoSend) "说完即发开启：仅在应用提供发送操作时执行" else "说完即发已关闭")
-            }
             "智能整理" -> {
                 if (privateField()) { notice("隐私输入框不支持整理"); return }
                 val selected = currentInputConnection?.getSelectedText(0)?.toString()
@@ -1550,7 +1546,6 @@ class JarvisImeService : InputMethodService() {
                 currentInputConnection?.commitText(cleaned, 1)
                 notice("已整理空行与空格"); switchPanel(0)
             }
-            "翻译" -> notice("尚未接入翻译模型，此功能暂不可用")
             "手写找字" -> switchPanel(14)
         }
     }
@@ -1780,19 +1775,64 @@ class JarvisImeService : InputMethodService() {
 
     private fun renderToolbarSettings() {
         header("定制工具栏")
-        simpleAction("已选：" + toolbarItems.joinToString(" · ").ifBlank { "无" }) { }
+        if (toolbarEditingItem == null || toolbarEditingItem !in toolbarItems) toolbarEditingItem = toolbarItems.firstOrNull()
+        if (toolbarItems.isNotEmpty()) {
+            val order = makeRow()
+            for ((index, name) in toolbarItems.withIndex()) {
+                val chip = tool("${index + 1}. $name") {
+                    toolbarEditingItem = name
+                    renderKeyboard()
+                }
+                chip.contentDescription = "调整 $name 的顺序"
+                chip.isSelected = name == toolbarEditingItem
+                if (chip.isSelected) chip.setTextColor(BLUE)
+                order.addView(chip, LinearLayout.LayoutParams(-2, dp(34)).apply {
+                    marginEnd = dp(4)
+                })
+            }
+            val scroll = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(order, FrameLayout.LayoutParams(-2, -1))
+            }
+            keyArea.addView(scroll, LinearLayout.LayoutParams(-1, dp(38)))
+
+            val selected = toolbarItems.indexOf(toolbarEditingItem)
+            val actions = makeRow()
+            val earlier = tool("前移") { moveToolbarItem(-1) }.apply { isEnabled = selected > 0 }
+            val later = tool("后移") { moveToolbarItem(1) }.apply { isEnabled = selected in 0 until toolbarItems.lastIndex }
+            earlier.contentDescription = "工具栏前移"
+            later.contentDescription = "工具栏后移"
+            if (!earlier.isEnabled) earlier.alpha = 0.4f
+            if (!later.isEnabled) later.alpha = 0.4f
+            actions.addView(earlier, LinearLayout.LayoutParams(0, dp(34), 1f))
+            actions.addView(later, LinearLayout.LayoutParams(0, dp(34), 1f))
+            keyArea.addView(actions)
+        }
         toolbarDefaults.chunked(3).forEach { names ->
             val row = makeRow()
             names.forEach { name ->
-                menuCell(row, name, if (name in toolbarItems) "✓" else "+") {
-                    toolbarItems = if (name in toolbarItems) toolbarItems.filterNot { it == name }
-                        else toolbarItems + name
+                val shown = name in toolbarItems
+                menuCell(row, name, if (shown) "✓" else "+", shown) {
+                    toolbarItems = if (shown) toolbarItems.filterNot { it == name } else toolbarItems + name
+                    if (!shown) toolbarEditingItem = name
                     saveSettings(); populateToolbar(); renderKeyboard()
                 }
             }
             keyArea.addView(row)
         }
-        simpleAction("恢复默认") { toolbarItems = toolbarDefaults; saveSettings(); populateToolbar(); renderKeyboard() }
+        simpleAction("恢复默认") {
+            toolbarItems = toolbarDefaults
+            toolbarEditingItem = toolbarItems.firstOrNull()
+            saveSettings(); populateToolbar(); renderKeyboard()
+        }
+    }
+
+    private fun moveToolbarItem(delta: Int) {
+        val from = toolbarItems.indexOf(toolbarEditingItem)
+        val to = from + delta
+        if (from !in toolbarItems.indices || to !in toolbarItems.indices) return
+        toolbarItems = toolbarItems.toMutableList().apply { add(to, removeAt(from)) }
+        saveSettings(); populateToolbar(); renderKeyboard()
     }
 
     private fun openResize() {

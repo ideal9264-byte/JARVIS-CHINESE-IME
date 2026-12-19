@@ -18,7 +18,10 @@ public final class VoiceSmokeEditorActivity extends Activity {
         addEditor(root, "语音测试");
         addEditor(root, "另一个输入框");
         setContentView(root);
-        root.requestFocus();
+        final EditText first = (EditText) root.getChildAt(0);
+        first.requestFocus();
+        getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+            | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
 
     private void addEditor(LinearLayout root, String hint) {

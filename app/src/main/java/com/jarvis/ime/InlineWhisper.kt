@@ -108,6 +108,7 @@ class InlineWhisper(private val context: Context) {
                     val chunk = ShortArray(1600)
                     var count = 0
                     var peak = 0
+                    var voicedSamples = 0
                     var voicedSincePreview = false
                     var previewAt = 0
                     mic.startRecording()
@@ -119,6 +120,7 @@ class InlineWhisper(private val context: Context) {
                         for (i in 0 until n) {
                             val amplitude = kotlin.math.abs(chunk[i].toInt())
                             peak = maxOf(peak, amplitude)
+                            if (amplitude > 100) voicedSamples++
                             voicedSincePreview = voicedSincePreview || amplitude > 100
                             samples[count++] = chunk[i] / 32768f
                         }
@@ -142,6 +144,9 @@ class InlineWhisper(private val context: Context) {
                         }
                     }
                     chunk.fill(0)
+                    if ((context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+                        android.util.Log.i("JarvisVoiceQA", "capture samples=$count voiced=$voicedSamples cancelled=${session.cancel}")
+                    }
                     mic.stop()
                     mic.release()
                     recorder = null
@@ -180,7 +185,7 @@ class InlineWhisper(private val context: Context) {
     private fun decode(decoder: OfflineRecognizer, pcm: FloatArray, rate: Int): String {
         val debug = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
         val started = android.os.SystemClock.elapsedRealtime()
-        if (debug) android.util.Log.d("JarvisVoiceQA", "decode started samples=${pcm.size}")
+        if (debug) android.util.Log.i("JarvisVoiceQA", "decode started samples=${pcm.size}")
         try {
             val stream = decoder.createStream()
             try {
@@ -193,7 +198,7 @@ class InlineWhisper(private val context: Context) {
         } finally {
             val frameCount = pcm.size
             pcm.fill(0f)
-            if (debug) android.util.Log.d("JarvisVoiceQA", "decode ended samples=$frameCount ms=${android.os.SystemClock.elapsedRealtime() - started}")
+            if (debug) android.util.Log.i("JarvisVoiceQA", "decode ended samples=$frameCount ms=${android.os.SystemClock.elapsedRealtime() - started}")
         }
     }
 

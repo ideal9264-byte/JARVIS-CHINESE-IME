@@ -72,6 +72,21 @@ class KeyboardViewTest {
     }
     private fun text() = editor.editable.toString()
 
+    @Test fun toolbarCanBeReorderedAndSavedWithoutPlaceholderActions() {
+        val prefs = service.getSharedPreferences("ime_preferences", android.content.Context.MODE_PRIVATE)
+        tool("菜单")
+        tool("定制工具栏")
+        tool("调整 表情 的顺序")
+        tool("工具栏前移")
+        var order = prefs.getString("toolbar", "")!!.split("|")
+        assertEquals(listOf("表情", "语音输入"), order.take(2))
+        assertFalse("翻译" in order)
+        tool("工具栏后移")
+        order = prefs.getString("toolbar", "")!!.split("|")
+        assertEquals(listOf("语音输入", "表情"), order.take(2))
+        assertFalse(visible().any { it.contentDescription == "调整 翻译 的顺序" })
+    }
+
     @Test fun repeatedLanguageAndSymbolSwitchesReuseKeys() {
         val q = key("Q")
         val row = q.parent

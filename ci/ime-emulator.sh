@@ -80,19 +80,27 @@ if [ ! -f "$test_apk" ]; then
   capture_failure
   exit 1
 fi
-if ! adb install -r "$test_apk" ||
-   ! adb shell am instrument -w -r com.jarvis.ime.v27.preview.test/com.jarvis.ime.smoke.KeyboardSmoke | tr -d '\r' | tee "$log"; then
-  capture_failure
-  exit 1
+adb install -r "$test_apk"
+typing_failed=0
+if ! adb shell am instrument -w -r com.jarvis.ime.v27.preview.test/com.jarvis.ime.smoke.KeyboardSmoke | tr -d '\r' | tee "$log"; then
+  typing_failed=1
 fi
 if grep -Fq 'IME smoke failure:' "$log" ||
    ! grep -Fxq 'Verified real Android keyboard taps: 我的哥这是啥ab12你好请问' "$log" ||
    ! grep -Fxq 'INSTRUMENTATION_CODE: -1' "$log"; then
+  typing_failed=1
+fi
+if (( typing_failed )); then
   echo 'Android typing verification did not pass' >&2
   capture_failure
-  exit 1
+  for shot in failure.png failure-live.png; do
+    if [[ -f "build/ime-smoke/$shot" ]]; then
+      mv "build/ime-smoke/$shot" "build/ime-smoke/typing-$shot"
+    fi
+  done
+else
+  adb exec-out run-as com.jarvis.ime.v27.preview cat files/verified-editor.png >build/ime-smoke/result.png || rm -f build/ime-smoke/result.png
 fi
-adb exec-out run-as com.jarvis.ime.v27.preview cat files/verified-editor.png >build/ime-smoke/result.png || rm -f build/ime-smoke/result.png
 
 if [[ "${IME_VOICE_SMOKE:-0}" == 1 ]]; then
   adb emu avd hostmicoff
@@ -113,3 +121,6 @@ if [[ "${IME_VOICE_SMOKE:-0}" == 1 ]]; then
   fi
   adb exec-out run-as com.jarvis.ime.v27.preview cat files/verified-offline-quiet-voice.png >build/ime-smoke/voice-offline.png
 fi
+
+# A separate voice result never masks a typing failure.
+exit "$typing_failed"

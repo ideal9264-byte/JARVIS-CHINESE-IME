@@ -109,8 +109,17 @@ class InlineWhisper(private val context: Context) {
                     var count = 0
                     var peak = 0
                     var voicedSamples = 0
+                    var firstVoiced = -1
+                    var lastVoiced = -1
                     var voicedSincePreview = false
                     var previewAt = 0
+                    // Preserve a quarter-second on both sides of detected speech.
+                    fun spokenPcm(): FloatArray {
+                        val padding = rate / 4
+                        val start = (firstVoiced - padding).coerceAtLeast(0)
+                        val end = (lastVoiced + padding + 1).coerceIn(start, count)
+                        return samples.copyOfRange(start, end)
+                    }
                     mic.startRecording()
                     check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "无法开始录音" }
                     update("正在听…说完点结束")
@@ -120,15 +129,19 @@ class InlineWhisper(private val context: Context) {
                         for (i in 0 until n) {
                             val amplitude = kotlin.math.abs(chunk[i].toInt())
                             peak = maxOf(peak, amplitude)
-                            if (amplitude > 100) voicedSamples++
-                            voicedSincePreview = voicedSincePreview || amplitude > 100
+                            if (amplitude > 100) {
+                                if (firstVoiced < 0) firstVoiced = count
+                                lastVoiced = count
+                                voicedSamples++
+                                voicedSincePreview = true
+                            }
                             samples[count++] = chunk[i] / 32768f
                         }
                         // Use the preferred SenseVoice model for interim results.
                         // Never queue catch-up work or rerun the decoder on silence.
                         if (dialect && !session.finish && !session.cancel && voicedSincePreview &&
                             count - previewAt >= rate * 2 && previewWork?.isDone != false) {
-                            val snapshot = samples.copyOf(count)
+                            val snapshot = spokenPcm()
                             previewAt = count
                             voicedSincePreview = false
                             previewWork = previews.submit<String> {
@@ -157,7 +170,7 @@ class InlineWhisper(private val context: Context) {
                         val preview = runCatching { previewWork?.get() }.getOrNull()
                         if (!session.cancel) {
                             result = if (previewAt == count && !preview.isNullOrBlank()) preview
-                                else decode(decoder, samples.copyOf(count), rate)
+                                else decode(decoder, spokenPcm(), rate)
                         }
                     } else if (!session.cancel) error = "未检测到有效语音，请重试"
                 }

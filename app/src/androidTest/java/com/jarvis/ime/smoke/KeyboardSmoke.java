@@ -83,7 +83,10 @@ public final class KeyboardSmoke extends Instrumentation {
                 + "\nVerified continuous typing, retyping and mode round trips: " + continuousMetrics + "\n");
             finish(Activity.RESULT_OK, results);
         } catch (Throwable failure) {
-            results.putString("stream", "\nIME smoke failure: " + android.util.Log.getStackTraceString(failure)
+            // Android's Log helper intentionally returns an empty string for DNS errors.
+            java.io.StringWriter detail = new java.io.StringWriter();
+            failure.printStackTrace(new java.io.PrintWriter(detail));
+            results.putString("stream", "\nIME smoke failure: " + detail
                 + "\nTouch trace: " + tapTrace + "\nVisible test app/IME labels: " + (browser == null ? "(not started)" : visibleLabels()) + "\n");
             if (browser != null) capture("failure-live.png");
             finish(Activity.RESULT_CANCELED, results);

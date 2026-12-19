@@ -111,9 +111,45 @@ if [[ "${IME_VOICE_SMOKE:-0}" == 1 ]]; then
   adb emu avd hostmicoff
   runner=com.jarvis.ime.v27.preview.test/com.jarvis.ime.smoke.KeyboardSmoke
   adb shell pm grant com.jarvis.ime.v27.preview android.permission.RECORD_AUDIO
-  adb shell am instrument -w -r -e mode installVoice "$runner" | tr -d '\r' | tee build/ime-smoke/model-install.txt
-  grep -Fxq 'Verified Android model download and integrity' build/ime-smoke/model-install.txt
-  grep -Fxq 'INSTRUMENTATION_CODE: -1' build/ime-smoke/model-install.txt
+  run_model_setup() {
+    adb shell am instrument -w -r -e mode installVoice "$runner" | tr -d '\r' | tee "$1"
+  }
+  model_setup_ok() {
+    grep -Fxq 'Verified Android model download and integrity' "$1" &&
+      grep -Fxq 'INSTRUMENTATION_CODE: -1' "$1"
+  }
+  if run_model_setup build/ime-smoke/model-install-direct.txt &&
+      model_setup_ok build/ime-smoke/model-install-direct.txt; then
+    echo 'Model setup passed on emulator direct networking'
+    cp build/ime-smoke/model-install-direct.txt build/ime-smoke/model-install.txt
+  elif grep -Fq 'java.net.UnknownHostException' build/ime-smoke/model-install-direct.txt; then
+    echo 'Emulator DNS unavailable; retry the real in-app HTTPS setup using the local host DNS relay'
+    (
+      port=8253
+      python3 ci/model-connect-relay.py "$port" &
+      relay_pid=$!
+      cleanup_model_relay() {
+        adb shell settings put global http_proxy :0 >/dev/null 2>&1 || true
+        adb reverse --remove "tcp:$port" >/dev/null 2>&1 || true
+        kill "$relay_pid" >/dev/null 2>&1 || true
+      }
+      trap cleanup_model_relay EXIT
+      sleep 1
+      kill -0 "$relay_pid"
+      adb reverse "tcp:$port" "tcp:$port"
+      adb shell settings put global http_proxy "127.0.0.1:$port"
+      # Reset only the model cache for this disposable debug APK so the pause and
+      # resume check still begins with a fresh model. The direct log is retained.
+      adb shell run-as com.jarvis.ime.v27.preview rm -rf no_backup/sensevoice-yue-v1
+      sleep 1
+      run_model_setup build/ime-smoke/model-install.txt
+      model_setup_ok build/ime-smoke/model-install.txt
+      echo 'Model setup passed with the CI host DNS relay (not direct device networking)'
+    )
+  else
+    echo 'The in-app model setup did not pass; no network fallback for this failure'
+    exit 1
+  fi
   adb shell cmd connectivity airplane-mode enable
   adb shell svc wifi disable
   adb shell svc data disable

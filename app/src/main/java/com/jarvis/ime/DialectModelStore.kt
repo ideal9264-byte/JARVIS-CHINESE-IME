@@ -68,28 +68,34 @@ object DialectModelStore {
     private fun valid(file: File, size: Long, sha: String): Boolean =
         file.isFile && file.length() == size && hash(file) == sha
 
-    private fun request(name: String, limit: Long, cancel: () -> Boolean, output: java.io.OutputStream) {
-        val conn = URL(BASE + name).openConnection() as HttpURLConnection
-        conn.connectTimeout = 15000
-        conn.readTimeout = 25000
-        conn.instanceFollowRedirects = true
-        conn.setRequestProperty("Accept-Encoding", "identity")
-        try {
-            if (conn.responseCode != 200 || conn.url.protocol != "https") throw IOException("服务器响应 " + conn.responseCode)
-            conn.inputStream.buffered().use { stream ->
-                val buf = ByteArray(65536)
-                var total = 0L
-                while (true) {
-                    if (cancel()) throw InterruptedException("已暂停")
-                    val count = stream.read(buf)
-                    if (count < 0) break
-                    total += count
-                    if (total > limit) throw IOException("下载内容超过预期大小")
-                    output.write(buf, 0, count)
+    private fun request(name: String, limit: Long, cancel: () -> Boolean, output: () -> java.io.OutputStream) =
+        withModelTransportRetry(cancel) {
+            val conn = URL(BASE + name).openConnection() as HttpURLConnection
+            conn.connectTimeout = 15000
+            conn.readTimeout = 25000
+            conn.instanceFollowRedirects = true
+            conn.setRequestProperty("Accept-Encoding", "identity")
+            try {
+                val status = conn.responseCode
+                if (conn.url.protocol != "https") throw IOException("不安全的模型下载地址")
+                if (status == 408 || status == 429 || status in 500..504) throw RetryableModelHttpException(status)
+                if (status != 200) throw IOException("服务器响应 $status")
+                output().use { sink ->
+                    conn.inputStream.buffered().use { stream ->
+                        val buf = ByteArray(65536)
+                        var total = 0L
+                        while (true) {
+                            if (cancel()) throw InterruptedException("已暂停")
+                            val count = stream.read(buf)
+                            if (count < 0) break
+                            total += count
+                            if (total > limit) throw IOException("下载内容超过预期大小")
+                            sink.write(buf, 0, count)
+                        }
+                    }
                 }
-            }
-        } finally { conn.disconnect() }
-    }
+            } finally { conn.disconnect() }
+        }
 
     @Synchronized
     fun download(context: Context, cancelled: () -> Boolean, progress: (Int, String) -> Unit) {
@@ -98,7 +104,7 @@ object DialectModelStore {
         val root = dir(context)
         checkCancelled()
         val manifestBytes = java.io.ByteArrayOutputStream()
-        request("manifest.txt", 65536, cancelled, manifestBytes)
+        request("manifest.txt", 65536, cancelled) { manifestBytes.apply { reset() } }
         val manifest = manifestBytes.toString("UTF-8")
         val entries = parse(manifest)
         val total = entries.sumOf { it.size }
@@ -121,7 +127,7 @@ object DialectModelStore {
                     local.delete()
                     val tmp = File(root, part.name + ".tmp")
                     try {
-                        tmp.outputStream().buffered().use { request(part.name, part.size, cancelled, it) }
+                        request(part.name, part.size, cancelled) { tmp.outputStream().buffered() }
                         if (!valid(tmp, part.size, part.sha)) throw IOException("文件校验失败，请重试")
                         if (!tmp.renameTo(local)) throw IOException("保存下载分片失败")
                     } finally { tmp.delete() }

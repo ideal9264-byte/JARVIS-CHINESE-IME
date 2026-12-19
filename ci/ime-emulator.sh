@@ -73,7 +73,7 @@ capture_failure() {
   done
   adb shell dumpsys window windows | grep -E "mCurrentFocus|mInputMethodWindow|touchableRegion" | tail -35 || true
   adb logcat -d -b crash | tail -100 || true
-  adb logcat -d -s JarvisIME | tail -50 || true
+  adb logcat -d -s JarvisIME JarvisVoiceQA | tail -50 || true
 }
 if [ ! -f "$test_apk" ]; then
   echo 'Missing instrumentation APK; Android typing verification did not run' >&2
@@ -141,6 +141,7 @@ if [[ "${IME_VOICE_SMOKE:-0}" == 1 ]]; then
   feed_status=0
   wait "$feeder" || feed_status=$?
   cat build/ime-smoke/audio-inject.txt
+  adb logcat -d -s JarvisVoiceQA | tee build/ime-smoke/voice-native-timing.txt
   if (( feed_status )) || ! grep -Fxq 'Verified offline Mandarin dictation committed once' build/ime-smoke/voice-offline.txt ||
      ! grep -Fxq 'Verified offline Android microphone, silence and cancellation' build/ime-smoke/voice-offline.txt ||
      ! grep -Fxq 'INSTRUMENTATION_CODE: -1' build/ime-smoke/voice-offline.txt; then

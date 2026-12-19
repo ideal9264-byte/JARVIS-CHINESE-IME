@@ -18,6 +18,7 @@ public final class KeyboardSmoke extends Instrumentation {
     private String pkg;
     private String mode;
     private boolean audioFixture;
+    private long fixtureFinalMs;
     private final StringBuilder tapTrace = new StringBuilder();
 
     @Override public void onCreate(Bundle args) {
@@ -53,7 +54,7 @@ public final class KeyboardSmoke extends Instrumentation {
                 verifyOfflineQuietVoice();
                 if (audioFixture) verifyFixtureDictation();
                 results.putString("stream", "\nVerified offline Android microphone, silence and cancellation\n"
-                    + (audioFixture ? "Verified offline Mandarin dictation committed once\n" : ""));
+                    + (audioFixture ? "Verified offline Mandarin dictation committed once\nStop-to-text emulator, ms: " + fixtureFinalMs + "\n" : ""));
                 finish(Activity.RESULT_OK, results);
                 return;
             }
@@ -160,12 +161,27 @@ public final class KeyboardSmoke extends Instrumentation {
         }
         if (!done.isFile()) throw new AssertionError("Host fixture did not arrive");
         editor(original);
+        long stoppedAt = SystemClock.uptimeMillis();
         key("结束");
         String expected = original + "开放时间早上9点至下午5点。";
-        editor(expected);
+        // The runner translates the ARM64 model on an x86_64 host. Keep the
+        // exact-text gate; measure landing latency separately from correctness.
+        long finalDeadline = stoppedAt + 45_000L;
+        while (select(expected, AccessibilityWindowInfo.TYPE_APPLICATION) == null &&
+                SystemClock.uptimeMillis() < finalDeadline) SystemClock.sleep(125);
+        if (select(expected, AccessibilityWindowInfo.TYPE_APPLICATION) == null)
+            throw new AssertionError("Exact Mandarin result missing after 45 seconds");
+        fixtureFinalMs = SystemClock.uptimeMillis() - stoppedAt;
         SystemClock.sleep(800);
         editor(expected);
         capture("verified-offline-mandarin.png");
+        longPressSpaceForVoice();
+        require("正在听…说完点结束", ime);
+        tap(editor("另一个输入框"));
+        require("语音输入", ime);
+        SystemClock.sleep(750);
+        editor(expected);
+        editor("另一个输入框");
     }
 
     private void longPressSpaceForVoice() {

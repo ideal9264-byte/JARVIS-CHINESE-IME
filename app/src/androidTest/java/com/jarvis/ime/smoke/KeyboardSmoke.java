@@ -114,14 +114,14 @@ public final class KeyboardSmoke extends Instrumentation {
         letters("NIHAO");
         key("你好");
         editor("你好");
-        key("语音输入");
+        longPressSpaceForVoice();
         require("正在听…说完点结束", ime);
         SystemClock.sleep(1200); // Emulator input is deliberately silent, not the host microphone.
         key("结束");
         require("语音输入", ime);
         SystemClock.sleep(750);
         editor("你好");
-        key("语音输入");
+        longPressSpaceForVoice();
         require("正在听…说完点结束", ime);
         key("取消");
         require("语音输入", ime);
@@ -131,6 +131,14 @@ public final class KeyboardSmoke extends Instrumentation {
         key("你好");
         editor("你好你好");
         capture("verified-offline-quiet-voice.png");
+    }
+
+    private void longPressSpaceForVoice() {
+        Rect space = require("空格", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
+        long down = SystemClock.uptimeMillis();
+        send(down, MotionEvent.ACTION_DOWN, space);
+        SystemClock.sleep(android.view.ViewConfiguration.getLongPressTimeout() + 250L);
+        send(down, MotionEvent.ACTION_UP, space);
     }
 
     // Physical touch sequence, not direct text injection. Compare the entire editor

@@ -395,8 +395,10 @@ class PinyinComposer(
 
         val exactSentence = paths.filter { it.consumed == key.length && it.abbreviated == 0 }
             .map { Choice(it.text, it.consumed) }
-        val exactAdjacent = if (exactSentence.isNotEmpty()) nearbyChoices(key, ::exact)
-            .filter { fix -> exactSentence.none { it.text == fix.text } } else emptyList()
+        val exactAdjacent = if (exactSentence.isNotEmpty()) {
+            (nearbyChoices(key, ::exact) + nearbyCompoundChoices(key, ::exact, ::weight))
+                .distinct().filter { fix -> exactSentence.none { it.text == fix.text } }
+        } else emptyList()
         // Place word boundaries within thumb reach. Abbreviated completions
         // must not push a useful complete prefix past the visible strip.
         val boundary = prefix.filter { it.consumed >= 2 && it.text in exact(key.take(it.consumed)) }
@@ -459,6 +461,47 @@ class PinyinComposer(
             .flatMap { lookupExact(it).take(1).asSequence() }
             .distinct().sortedByDescending(frequency).take(3)
             .map { Choice(it, key.length) }.toList()
+    }
+
+    /** A sentence of individually valid syllables can still contain a key slip.
+     * Recover a neighboring-key alternative across two known multi-character
+     * words, without promoting it above the best unchanged decoding. */
+    private fun nearbyCompoundChoices(
+        key: String,
+        exact: (String) -> List<String>,
+        weight: (String) -> Int
+    ): List<Choice> {
+        if (!enableCorrection || key.length !in 8..20) return emptyList()
+        data class Repair(val text: String, val score: Int)
+        val results = ArrayList<Repair>()
+        fun offer(fixed: String, intact: List<String>, fixedFirst: Boolean) {
+            if (intact.isEmpty()) return
+            for (i in fixed.indices) {
+                if (Thread.currentThread().isInterrupted) return
+                for (near in adjacentKeys[fixed[i]].orEmpty()) {
+                    val variant = fixed.replaceRange(i, i + 1, near.toString())
+                    val matches = exact(variant).take(3).filter { it.length > 1 }
+                    for ((aRank, changed) in matches.withIndex()) {
+                        for ((bRank, unchanged) in intact.withIndex()) {
+                            val text = if (fixedFirst) changed + unchanged else unchanged + changed
+                            results.add(Repair(text, weight(changed) + weight(unchanged) +
+                                weight(text) * 2 - (aRank + bRank) * 9))
+                        }
+                    }
+                }
+            }
+        }
+        for (split in 4..key.length - 4) {
+            if (Thread.currentThread().isInterrupted) return emptyList()
+            val left = key.substring(0, split)
+            val right = key.substring(split)
+            val fixedRight = exact(right).take(3).filter { it.length > 1 }
+            val fixedLeft = exact(left).take(3).filter { it.length > 1 }
+            offer(left, fixedRight, true)
+            offer(right, fixedLeft, false)
+        }
+        return results.sortedByDescending { it.score }.distinctBy { it.text }.take(3)
+            .map { Choice(it.text, key.length) }
     }
 
     private fun repairSentence(key: String, lookupExact: (String) -> List<String>): List<Choice> {

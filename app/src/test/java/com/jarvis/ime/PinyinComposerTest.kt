@@ -102,6 +102,26 @@ class PinyinComposerTest {
         assertEquals("lanzheliuchang", options.last().text)
     }
 
+    @Test fun adjacentCorrectionAlsoComposesIndependentWords() {
+        val dict = mapOf(
+            "lanzhe" to listOf("拦着"), "kanzhe" to listOf("看着"),
+            "liuchang" to listOf("流畅"),
+            "wangong" to listOf("完工"), "wanshang" to listOf("晚上"),
+            "chifan" to listOf("吃饭"), "chifam" to listOf("吃烦")
+        )
+        fun run(raw: String, typed: String, alternative: String) {
+            assertFalse(raw in dict)
+            val exact: (String) -> List<String> = { dict[it].orEmpty() }
+            val ordered = PinyinComposer(exact, exact, enableCorrection = true).choices(raw).map { it.text }
+            assertEquals(typed, ordered.first())
+            assertTrue(ordered.take(3).contains(alternative))
+            assertEquals(raw, ordered.last())
+            assertFalse(PinyinComposer(exact, exact).choices(raw).any { it.text == alternative })
+        }
+        run("lanzheliuchang", "拦着流畅", "看着流畅")
+        run("wanshangchifam", "晚上吃烦", "晚上吃饭")
+    }
+
     @Test fun adjacentTypoRanksAboveUnrelatedInitials() {
         val full = mapOf("nihao" to listOf("你好"))
         val composer = PinyinComposer(

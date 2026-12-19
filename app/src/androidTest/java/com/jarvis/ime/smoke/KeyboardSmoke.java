@@ -247,15 +247,22 @@ public final class KeyboardSmoke extends Instrumentation {
         final int ime = AccessibilityWindowInfo.TYPE_INPUT_METHOD;
         StringBuilder committed = new StringBuilder(base);
         for (int i = 0; i < 3; i++) committed.append("我的哥看好了这才是输入法ab12");
-        String[][] examples = {{"LANZHELIUCHANG", "看着流畅", "拦着流畅"}, {"JIUCIO", "纠错", ""}};
+        // The bundled lexicon's top unchanged reading is not the synthetic
+        // literal from the isolated composition test. Both readings must remain selectable.
+        String[][] examples = {{"LANZHELIUCHANG", "看着流畅", "蓝这流畅"}, {"JIUCIO", "纠错", "就此哦"}};
         java.util.ArrayList<String> stats = new java.util.ArrayList<>();
         for (String[] item : examples) {
             letters(item[0]);
             long requested = SystemClock.uptimeMillis();
-            Rect target = stableChoice(item[1]);
+            Rect target;
+            try { target = stableChoice(item[1]); }
+            catch (AssertionError e) {
+                throw new AssertionError(e.getMessage() + " after " + item[0] + "; " + visibleLabels(), e);
+            }
             editor(committed.toString()); // Merely typing a typo must not replace editor text.
-            if (!item[2].isEmpty() && select(item[2], ime) == null)
-                throw new AssertionError("Literal reading disappeared: " + item[2]);
+            Rect unchanged = select(item[2], ime);
+            if (unchanged == null || unchanged.left >= target.left)
+                throw new AssertionError("Literal reading lost its priority: " + item[2] + "; " + visibleLabels());
             java.util.Set<Integer> before = new java.util.HashSet<>();
             for (AccessibilityWindowInfo w : browser.getWindows())
                 if (w.getType() == ime) collectChineseLeft(w.getRoot(), target, before);

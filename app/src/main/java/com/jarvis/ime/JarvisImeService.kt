@@ -2207,21 +2207,8 @@ class JarvisImeService : InputMethodService() {
           enqueueDecode = null
           candidateFuture = decoder.submit(Runnable decode@ {
             if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
-            // Do not publish an unranked preview for a locked prefix's suffix.
-            // Its short list can move the user's next choice just before a tap.
-            if (fixed.isEmpty() && scheme == 0 && !learnEnabled && query.length in 2..18 &&
-                query.all { it in 'a'..'z' }) {
-                val quick = (basicWords[query].orEmpty().asSequence() +
-                    imported[query].orEmpty().asSequence() +
-                    index?.findExact(query).orEmpty().asSequence())
-                    .distinct().take(8).map { PinyinComposer.Choice(it, query.length) }.toList()
-                if (quick.isNotEmpty() && ticket == generation) main.postDelayed({
-                    if (ticket == generation && activeQuery == query && composing == query &&
-                        !selections.pending && !englishMode && !directInput) {
-                        showCandidates(quick, query, final = false)
-                    }
-                }, 12L)
-            }
+            // Publish one ranking per query. Replacing a quick row with an
+            // independently ranked row can move labels while a finger is landing.
             if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
             val choices = decodeLatest(query, imported)
             if (ticket != generation) return@decode

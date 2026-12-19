@@ -2207,8 +2207,10 @@ class JarvisImeService : InputMethodService() {
           enqueueDecode = null
           candidateFuture = decoder.submit(Runnable decode@ {
             if (ticket != generation || Thread.currentThread().isInterrupted) return@decode
-            // A direct preview is useful only if the final ranking misses a frame.
-            if (scheme == 0 && !learnEnabled && query.length in 2..18 && query.all { it in 'a'..'z' }) {
+            // Do not publish an unranked preview for a locked prefix's suffix.
+            // Its short list can move the user's next choice just before a tap.
+            if (fixed.isEmpty() && scheme == 0 && !learnEnabled && query.length in 2..18 &&
+                query.all { it in 'a'..'z' }) {
                 val quick = (basicWords[query].orEmpty().asSequence() +
                     imported[query].orEmpty().asSequence() +
                     index?.findExact(query).orEmpty().asSequence())

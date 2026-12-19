@@ -52,7 +52,11 @@ test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
 adb shell getprop ro.product.cpu.abilist
 sha256sum "$apk"
 adb install -r "$apk"
-adb shell input keyevent 82
+# The headless device can blank or lock during long build/model steps.
+adb shell svc power stayon true
+adb shell settings put system screen_off_timeout 1800000
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
@@ -71,7 +75,8 @@ capture_failure() {
   for shot in prefix-before.png prefix-after.png failure-live.png; do
     adb exec-out run-as com.jarvis.ime.v27.preview cat "files/$shot" >"build/ime-smoke/$shot" || rm -f "build/ime-smoke/$shot"
   done
-  adb shell dumpsys window windows | grep -E "mCurrentFocus|mInputMethodWindow|touchableRegion" | tail -35 || true
+  adb shell dumpsys window | grep -E "mCurrentFocus|mFocusedApp|mInputMethodWindow|mShowingLockscreen" | tail -35 || true
+  adb shell dumpsys power | grep -E 'mWakefulness=|Display Power|Wake Locks:' | head -25 || true
   adb logcat -d -b crash | tail -100 || true
   adb logcat -d -s JarvisIME JarvisVoiceQA | tail -50 || true
 }
@@ -112,7 +117,8 @@ if [[ "${IME_VOICE_SMOKE:-0}" == 1 ]]; then
   adb shell cmd connectivity airplane-mode enable
   adb shell svc wifi disable
   adb shell svc data disable
-  adb shell input keyevent 82
+  adb shell input keyevent KEYCODE_WAKEUP
+  adb shell wm dismiss-keyguard
   # Obtain a public upstream Mandarin sample on the host, never from user recordings.
   fixture=sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17
   voice_dir=$(mktemp -d)

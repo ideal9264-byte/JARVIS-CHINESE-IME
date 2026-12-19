@@ -178,6 +178,9 @@ class InlineWhisper(private val context: Context) {
     }
 
     private fun decode(decoder: OfflineRecognizer, pcm: FloatArray, rate: Int): String {
+        val debug = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        val started = android.os.SystemClock.elapsedRealtime()
+        if (debug) android.util.Log.d("JarvisVoiceQA", "decode started samples=${pcm.size}")
         try {
             val stream = decoder.createStream()
             try {
@@ -188,7 +191,9 @@ class InlineWhisper(private val context: Context) {
                 stream.release()
             }
         } finally {
+            val frameCount = pcm.size
             pcm.fill(0f)
+            if (debug) android.util.Log.d("JarvisVoiceQA", "decode ended samples=$frameCount ms=${android.os.SystemClock.elapsedRealtime() - started}")
         }
     }
 

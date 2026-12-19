@@ -30,11 +30,16 @@ def packets():
         fmt = pb.AudioFormat(samplingRate=16000, channels=0, format=1, mode=0)
         for _ in range(5):
             yield pb.AudioPacket(format=fmt, audio=b"\x00" * 3200)
+            time.sleep(0.1)
         while data := audio.readframes(1600):
             yield pb.AudioPacket(format=fmt, audio=data)
+            time.sleep(len(data) / 32000)
         for _ in range(8):
             yield pb.AudioPacket(format=fmt, audio=b"\x00" * 3200)
+            time.sleep(0.1)
 
 with grpc.insecure_channel("127.0.0.1:8554") as channel:
     rpc.EmulatorControllerStub(channel).injectAudio(
         packets(), timeout=20, metadata=(("authorization", "Bearer " + token),))
+
+print("Virtual microphone fixture stream completed")

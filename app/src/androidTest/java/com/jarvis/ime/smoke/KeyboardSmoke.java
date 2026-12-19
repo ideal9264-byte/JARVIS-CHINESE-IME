@@ -17,11 +17,13 @@ public final class KeyboardSmoke extends Instrumentation {
     private UiAutomation browser;
     private String pkg;
     private String mode;
+    private boolean audioFixture;
     private final StringBuilder tapTrace = new StringBuilder();
 
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         mode = args == null ? "typing" : args.getString("mode", "typing");
+        audioFixture = args != null && "1".equals(args.getString("audioFixture"));
         start();
     }
 
@@ -47,13 +49,15 @@ public final class KeyboardSmoke extends Instrumentation {
             if (intent == null) throw new AssertionError("No launcher activity");
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
             startActivitySync(intent);
-            tap(editor(null));
             if ("offlineVoice".equals(mode)) {
                 verifyOfflineQuietVoice();
-                results.putString("stream", "\nVerified offline Android microphone, silence and cancellation\n");
+                if (audioFixture) verifyFixtureDictation();
+                results.putString("stream", "\nVerified offline Android microphone, silence and cancellation\n"
+                    + (audioFixture ? "Verified offline Mandarin dictation committed once\n" : ""));
                 finish(Activity.RESULT_OK, results);
                 return;
             }
+            tap(editor(null));
             verifyVisibleKeyboardAndEditor();
             if (!"typing".equals(mode)) throw new AssertionError("Unknown smoke mode: " + mode);
             if (select("展开候选", AccessibilityWindowInfo.TYPE_INPUT_METHOD) != null)
@@ -135,6 +139,33 @@ public final class KeyboardSmoke extends Instrumentation {
         key("你好");
         editor("你好你好");
         capture("verified-offline-quiet-voice.png");
+    }
+
+    private void verifyFixtureDictation() throws java.io.IOException {
+        final int ime = AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+        final String original = "你好你好";
+        editor(original);
+        longPressSpaceForVoice();
+        require("正在听…说完点结束", ime);
+        java.io.File dir = getTargetContext().getFilesDir();
+        java.io.File done = new java.io.File(dir, "voice-fixture-done");
+        java.io.File ready = new java.io.File(dir, "voice-fixture-ready");
+        if (done.exists() && !done.delete()) throw new AssertionError("Stale audio completion marker");
+        if (!ready.createNewFile()) throw new AssertionError("Stale audio readiness marker");
+        long deadline = SystemClock.uptimeMillis() + 18_000L;
+        while (!done.isFile() && SystemClock.uptimeMillis() < deadline) {
+            if (select(original, AccessibilityWindowInfo.TYPE_APPLICATION) == null)
+                throw new AssertionError("An interim dictation wrote into the editor");
+            SystemClock.sleep(150);
+        }
+        if (!done.isFile()) throw new AssertionError("Host fixture did not arrive");
+        editor(original);
+        key("结束");
+        String expected = original + "开放时间早上9点至下午5点。";
+        editor(expected);
+        SystemClock.sleep(800);
+        editor(expected);
+        capture("verified-offline-mandarin.png");
     }
 
     private void longPressSpaceForVoice() {

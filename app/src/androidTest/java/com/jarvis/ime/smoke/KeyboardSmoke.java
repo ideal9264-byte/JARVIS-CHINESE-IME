@@ -66,7 +66,7 @@ public final class KeyboardSmoke extends Instrumentation {
             letters("WODEGE");
             stagePrefix();
             require("我的ge", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
-            key("哥");
+            tap(stableChoice("哥"));
             require("看好了", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
             letters("ZHESHISHA"); key("这是啥");
             key("切换到英文"); letters("ab");
@@ -202,7 +202,7 @@ public final class KeyboardSmoke extends Instrumentation {
             letters("WODEGE");
             key("我的");
             require("我的ge", ime);
-            key("哥");
+            tap(stableChoice("哥"));
             editor(committed + "我的哥");
             // Retract the extra last letter, then choose the intended phrase.
             letters("KANHAOLEE");
@@ -211,7 +211,7 @@ public final class KeyboardSmoke extends Instrumentation {
             awaitVisible("展开候选", ime);
             Rect corrected = awaitVisible("看好了", ime);
             candidateMs.add(SystemClock.uptimeMillis() - lastEdit);
-            tap(corrected);
+            tap(stableChoice("看好了"));
             letters("ZHECAISHI");
             key("这才是");
             letters("SRF");
@@ -387,6 +387,25 @@ public final class KeyboardSmoke extends Instrumentation {
 
     private Rect editor(String expected) {
         return require(expected, AccessibilityWindowInfo.TYPE_APPLICATION);
+    }
+
+    // Accessibility can expose a new candidate name with its pre-layout bounds.
+    // Touch only when the label's bounds agree across display frames; still
+    // require the exact editor text and never retry a tap or replace typed text.
+    private Rect stableChoice(String label) {
+        int ime = AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+        long deadline = SystemClock.uptimeMillis() + 1200L;
+        Rect previous = require(label, ime);
+        do {
+            SystemClock.sleep(35);
+            Rect next = select(label, ime);
+            if (next != null && next.equals(previous)) {
+                tapTrace.append("stable ").append(label).append("=").append(next).append("; ");
+                return next;
+            }
+            previous = next;
+        } while (SystemClock.uptimeMillis() < deadline);
+        throw new AssertionError("Candidate never occupied a stable visible position: " + label);
     }
 
     private void key(String label) {

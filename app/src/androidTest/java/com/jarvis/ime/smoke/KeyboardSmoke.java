@@ -79,8 +79,10 @@ public final class KeyboardSmoke extends Instrumentation {
             capture("verified-editor.png");
             String continuousMetrics = verifyContinuousTyping(expected);
             capture("verified-continuous-editor.png");
+            String correctionMetrics = verifyRecordedCorrections(expected);
             results.putString("stream", "\nVerified real Android keyboard taps: " + expected
-                + "\nVerified continuous typing, retyping and mode round trips: " + continuousMetrics + "\n");
+                + "\nVerified continuous typing, retyping and mode round trips: " + continuousMetrics
+                + "\nVerified recorded typo ranking and exact commits: " + correctionMetrics + "\n");
             finish(Activity.RESULT_OK, results);
         } catch (Throwable failure) {
             // Android's Log helper intentionally returns an empty string for DNS errors.
@@ -239,6 +241,51 @@ public final class KeyboardSmoke extends Instrumentation {
             editor(committed);
         }
         return "rounds=3, candidate_visible_ms=" + candidateMs + ", switch_visible_ms=" + switchMs;
+    }
+
+    private String verifyRecordedCorrections(String base) {
+        final int ime = AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+        StringBuilder committed = new StringBuilder(base);
+        for (int i = 0; i < 3; i++) committed.append("我的哥看好了这才是输入法ab12");
+        String[][] examples = {{"LANZHELIUCHANG", "看着流畅", "拦着流畅"}, {"JIUCIO", "纠错", ""}};
+        java.util.ArrayList<String> stats = new java.util.ArrayList<>();
+        for (String[] item : examples) {
+            letters(item[0]);
+            long requested = SystemClock.uptimeMillis();
+            Rect target = stableChoice(item[1]);
+            editor(committed.toString()); // Merely typing a typo must not replace editor text.
+            if (!item[2].isEmpty() && select(item[2], ime) == null)
+                throw new AssertionError("Literal reading disappeared: " + item[2]);
+            java.util.Set<Integer> before = new java.util.HashSet<>();
+            for (AccessibilityWindowInfo w : browser.getWindows())
+                if (w.getType() == ime) collectChineseLeft(w.getRoot(), target, before);
+            int rank = before.size() + 1;
+            if (rank > 3) throw new AssertionError("Correction not in top three: " + item[1] + " rank " + rank);
+            long visibleMs = SystemClock.uptimeMillis() - requested;
+            tap(target);
+            committed.append(item[1]);
+            editor(committed.toString());
+            stats.add(item[0] + " top=" + rank + " measured_ms=" + visibleMs);
+        }
+        return stats.toString();
+    }
+
+    private void collectChineseLeft(AccessibilityNodeInfo node, Rect target, java.util.Set<Integer> before) {
+        if (node == null) return;
+        try {
+            if (node.isVisibleToUser() && node.isEnabled() && equalsTo(node.getPackageName(), pkg)) {
+                CharSequence text = node.getText();
+                if (text != null && text.toString().matches("[\\u3400-\\u9fff]+")) {
+                    Rect bounds = new Rect();
+                    node.getBoundsInScreen(bounds);
+                    if (bounds.left < target.left && Math.abs(bounds.centerY() - target.centerY()) < target.height() / 4)
+                        before.add(bounds.left);
+                }
+            }
+            for (int i = 0; i < node.getChildCount(); i++) collectChineseLeft(node.getChild(i), target, before);
+        } finally {
+            node.recycle();
+        }
     }
 
     private Rect awaitVisible(String label, int type) {

@@ -80,9 +80,11 @@ public final class KeyboardSmoke extends Instrumentation {
             String continuousMetrics = verifyContinuousTyping(expected);
             capture("verified-continuous-editor.png");
             String correctionMetrics = verifyRecordedCorrections(expected);
+            verifyToolbar(expected + "我的哥看好了这才是输入法ab12".repeat(3) + "看着流畅纠错");
             results.putString("stream", "\nVerified real Android keyboard taps: " + expected
                 + "\nVerified continuous typing, retyping and mode round trips: " + continuousMetrics
-                + "\nVerified recorded typo ranking and exact commits: " + correctionMetrics + "\n");
+                + "\nVerified recorded typo ranking and exact commits: " + correctionMetrics
+                + "\nVerified actual Android toolbar taps: reorder, preserve, emoji insert, clipboard privacy and keyboard menu\n");
             finish(Activity.RESULT_OK, results);
         } catch (Throwable failure) {
             // Android's Log helper intentionally returns an empty string for DNS errors.
@@ -275,6 +277,55 @@ public final class KeyboardSmoke extends Instrumentation {
             stats.add(item[0] + " top=" + rank + " measured_ms=" + visibleMs);
         }
         return stats.toString();
+    }
+
+
+    private void verifyToolbar(String base) throws Exception {
+        final int ime = AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+        Rect originalVoice = require("语音输入", ime);
+        Rect originalEmoji = require("表情", ime);
+        if (originalVoice.centerX() >= originalEmoji.centerX())
+            throw new AssertionError("Default toolbar is not voice then emoji");
+        key("菜单");
+        key("定制工具栏");
+        require("1. 语音输入", ime);
+        key("工具栏后移");
+        require("1. 表情", ime);
+        require("2. 语音输入", ime);
+        if (require("表情", ime).centerX() >= require("语音输入", ime).centerX())
+            throw new AssertionError("Toolbar did not reflect the selected order");
+        java.io.File savedPrefs = new java.io.File(getTargetContext().getApplicationInfo().dataDir,
+            "shared_prefs/ime_preferences.xml");
+        long deadline = SystemClock.uptimeMillis() + 5000;
+        boolean persisted = false;
+        do {
+            if (savedPrefs.isFile()) {
+                try (java.io.FileInputStream stream = new java.io.FileInputStream(savedPrefs)) {
+                    persisted = new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+                        .contains("表情|语音输入|剪贴板");
+                }
+                if (persisted) break;
+            }
+            SystemClock.sleep(30);
+        } while (SystemClock.uptimeMillis() < deadline);
+        if (!persisted) throw new AssertionError("Toolbar order not persisted to Android preferences");
+        capture("verified-toolbar-order.png");
+        key("‹");
+        key("返回");
+        key("表情");
+        key("😀");
+        editor(base + "😀");
+        key("←");
+        key("剪贴板");
+        require("隐私输入框已禁用剪贴板历史", ime);
+        key("隐私输入框已禁用剪贴板历史");
+        key("菜单");
+        // Use the menu entry, as the seventh toolbar icon is initially off-screen.
+        key("键盘选择");
+        require("拼音9键", ime);
+        key("拼音26键");
+        require("Q", ime);
+        editor(base + "😀");
     }
 
     private void collectChineseLeft(AccessibilityNodeInfo node, Rect target, java.util.Set<Integer> before) {

@@ -207,7 +207,7 @@ public final class KeyboardSmoke extends Instrumentation {
         java.util.ArrayList<Long> switchMs = new java.util.ArrayList<>();
         for (int round = 0; round < 3; round++) {
             letters("WODEGE");
-            key("我的");
+            tap(stableChoice("我的"));
             require("我的ge", ime);
             tap(stableChoice("哥"));
             editor(committed + "我的哥");
@@ -502,12 +502,14 @@ public final class KeyboardSmoke extends Instrumentation {
     // require the exact editor text and never retry a tap or replace typed text.
     private Rect stableChoice(String label) {
         int ime = AccessibilityWindowInfo.TYPE_INPUT_METHOD;
-        long deadline = SystemClock.uptimeMillis() + 1200L;
+        long deadline = SystemClock.uptimeMillis() + 1600L;
         Rect previous = require(label, ime);
+        long stableSince = SystemClock.uptimeMillis();
         do {
             SystemClock.sleep(35);
             Rect next = select(label, ime);
-            if (next != null && next.equals(previous)) {
+            if (!java.util.Objects.equals(next, previous)) stableSince = SystemClock.uptimeMillis();
+            if (next != null && next.equals(previous) && SystemClock.uptimeMillis() - stableSince >= 120L) {
                 tapTrace.append("stable ").append(label).append("=").append(next).append("; ");
                 return next;
             }

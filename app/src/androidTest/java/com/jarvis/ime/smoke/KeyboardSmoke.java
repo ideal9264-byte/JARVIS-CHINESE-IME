@@ -292,8 +292,6 @@ public final class KeyboardSmoke extends Instrumentation {
         key("工具栏后移");
         require("1. 表情", ime);
         require("2. 语音输入", ime);
-        if (require("表情", ime).centerX() >= require("语音输入", ime).centerX())
-            throw new AssertionError("Toolbar did not reflect the selected order");
         java.io.File savedPrefs = new java.io.File(getTargetContext().getApplicationInfo().dataDir,
             "shared_prefs/ime_preferences.xml");
         long deadline = SystemClock.uptimeMillis() + 5000;
@@ -312,7 +310,12 @@ public final class KeyboardSmoke extends Instrumentation {
         capture("verified-toolbar-order.png");
         key("‹");
         key("返回");
-        key("表情");
+        require("Q", ime);
+        Rect reorderedEmoji = stableChoice("表情");
+        Rect reorderedVoice = stableChoice("语音输入");
+        if (reorderedEmoji.centerX() >= reorderedVoice.centerX())
+            throw new AssertionError("Keyboard toolbar did not reflect order: emoji=" + reorderedEmoji + ", voice=" + reorderedVoice);
+        tap(reorderedEmoji);
         key("😀");
         editor(base + "😀");
         key("←");

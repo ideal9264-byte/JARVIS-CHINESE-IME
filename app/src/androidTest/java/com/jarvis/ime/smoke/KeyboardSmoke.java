@@ -59,7 +59,8 @@ public final class KeyboardSmoke extends Instrumentation {
                 return;
             }
             tap(editor(null));
-            verifyVisibleKeyboardAndEditor();
+            String letterGeometry = verifyVisibleKeyboardAndEditor();
+            capture("verified-letter-layout.png");
             if (!"typing".equals(mode)) throw new AssertionError("Unknown smoke mode: " + mode);
             if (select("展开候选", AccessibilityWindowInfo.TYPE_INPUT_METHOD) != null)
                 throw new AssertionError("Idle keyboard showed candidates");
@@ -80,10 +81,41 @@ public final class KeyboardSmoke extends Instrumentation {
             String continuousMetrics = verifyContinuousTyping(expected);
             capture("verified-continuous-editor.png");
             String correctionMetrics = verifyRecordedCorrections(expected);
-            verifyToolbar(expected + "我的哥看好了这才是输入法ab12".repeat(3) + "看着流畅纠错");
+            String beforeToolbar = expected + "我的哥看好了这才是输入法ab12".repeat(3) + "看着流畅纠错";
+            verifyToolbar(beforeToolbar);
+            String rawBase = beforeToolbar + "😀";
+            String burstMetrics = measuredBurst("WHAT");
+            key("确定");
+            editor(rawBase + "what");
+            burstMetrics += "; " + measuredBurst("NIHAO");
+            long candidateStart = SystemClock.uptimeMillis();
+            awaitVisible("你好", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
+            long candidateMs = SystemClock.uptimeMillis() - candidateStart;
+            key("空格，长按语音，横滑移动光标");
+            editor(rawBase + "what你好");
+            capture("verified-literal-enter.png");
+            key("空格，长按语音，横滑移动光标");
+            editor(rawBase + "what你好 ");
+            key("菜单");
+            key("键盘选择");
+            key("拼音9键");
+            require("2 ABC", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
+            require("9 WXYZ", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
+            capture("verified-nine-key.png");
+            key("6 MNO"); key("4 GHI");
+            key("空格，长按语音，横滑移动光标");
+            editor(rawBase + "what你好 你");
+            key("空格，长按语音，横滑移动光标");
+            key("菜单"); key("键盘选择"); key("拼音26键");
+            require("Q", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
+            editor(rawBase + "what你好 你 ");
             results.putString("stream", "\nVerified real Android keyboard taps: " + expected
+                + "\nVerified visible Latin glyph geometry: " + letterGeometry
                 + "\nVerified continuous typing, retyping and mode round trips: " + continuousMetrics
                 + "\nVerified recorded typo ranking and exact commits: " + correctionMetrics
+                + "\nVerified Chinese-mode WHAT then Enter commits literal English; Space still selects Chinese"
+                + "\nVerified actual Android switching between pinyin 26-key and 9-key; 64 + Space commits 你"
+                + "\nMeasured uninterrupted tap bursts (Android emulator only): " + burstMetrics + "; candidate_visible_ms=" + candidateMs
                 + "\nVerified actual Android toolbar taps: reorder, preserve, emoji insert, clipboard privacy and keyboard menu\n");
             finish(Activity.RESULT_OK, results);
         } catch (Throwable failure) {
@@ -359,27 +391,48 @@ public final class KeyboardSmoke extends Instrumentation {
         throw new AssertionError("Missing after input: " + label);
     }
 
-    private void verifyVisibleKeyboardAndEditor() {
+    private String verifyVisibleKeyboardAndEditor() {
         int ime = AccessibilityWindowInfo.TYPE_INPUT_METHOD;
         Rect q = require("Q", ime);
+        Rect w = require("W", ime);
         Rect p = require("P", ime);
         Rect field = editor(null);
         if (field.bottom > q.top)
             throw new AssertionError("Keyboard covers the editor: field " + field + ", keys " + q);
         android.graphics.Bitmap shot = browser.takeScreenshot();
         if (shot == null) throw new AssertionError("Can't verify rendered keys");
+        StringBuilder metrics = new StringBuilder();
         try {
-            for (Rect bounds : new Rect[]{q, p}) {
+            for (Rect bounds : new Rect[]{q, w, p}) {
                 int x = bounds.left + bounds.width() / 4;
-                int y = bounds.top + bounds.height() / 2;
+                int y = bounds.top + bounds.height() / 5;
                 int rgb = shot.getPixel(x, y);
                 if (android.graphics.Color.red(rgb) < 240 || android.graphics.Color.green(rgb) < 240 ||
                     android.graphics.Color.blue(rgb) < 240)
                     throw new AssertionError("Blank or obscured key cap at " + bounds + ": 0x" + Integer.toHexString(rgb));
+                int minY = bounds.bottom, maxY = bounds.top - 1;
+                int minX = bounds.right, maxX = bounds.left - 1;
+                for (int yy = bounds.top + bounds.height()/8; yy < bounds.bottom - bounds.height()/8; yy++) {
+                    for (int xx = bounds.left + bounds.width()/14; xx < bounds.right - bounds.width()/14; xx++) {
+                        int pixel = shot.getPixel(xx, yy);
+                        if (android.graphics.Color.red(pixel) < 85 && android.graphics.Color.green(pixel) < 85
+                            && android.graphics.Color.blue(pixel) < 85) {
+                            minY = Math.min(minY, yy); maxY = Math.max(maxY, yy);
+                            minX = Math.min(minX, xx); maxX = Math.max(maxX, xx);
+                        }
+                    }
+                }
+                int glyphHeight = maxY - minY + 1, glyphWidth = maxX - minX + 1;
+                if (glyphHeight < bounds.height() * .25f || glyphHeight > bounds.height() * .55f ||
+                        glyphWidth < bounds.width() * .20f || glyphWidth > bounds.width() * .85f)
+                    throw new AssertionError("Unexpected visible letter geometry: key=" + bounds + ", glyph=" + glyphWidth + "x" + glyphHeight);
+                metrics.append(bounds.width()).append("x").append(bounds.height()).append(" key, ")
+                    .append(glyphWidth).append("x").append(glyphHeight).append(" glyph; ");
             }
         } finally {
             shot.recycle();
         }
+        return metrics.toString();
     }
 
     private void stagePrefix() {
@@ -532,6 +585,22 @@ public final class KeyboardSmoke extends Instrumentation {
         for (int i = 0; i < word.length(); i++)
             centers[i] = require(word.substring(i, i + 1), AccessibilityWindowInfo.TYPE_INPUT_METHOD);
         for (Rect r : centers) tap(r);
+    }
+
+    private String measuredBurst(String word) {
+        Rect[] keys = new Rect[word.length()];
+        for (int i = 0; i < word.length(); i++)
+            keys[i] = require(word.substring(i, i + 1), AccessibilityWindowInfo.TYPE_INPUT_METHOD);
+        long first = SystemClock.uptimeMillis();
+        long previous = first;
+        long maxGap = 0;
+        for (int i = 0; i < keys.length; i++) {
+            long now = SystemClock.uptimeMillis();
+            if (i > 0) maxGap = Math.max(maxGap, now - previous);
+            previous = now;
+            tap(keys[i]);
+        }
+        return word + ": duration_ms=" + (SystemClock.uptimeMillis() - first) + ", max_start_gap_ms=" + maxGap;
     }
 
     private void tap(Rect r) {

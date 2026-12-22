@@ -78,7 +78,7 @@ class JarvisImeService : InputMethodService() {
     private var longPunctuation = false
     private var spaceTravel = 0f
     private var draggingSpace = false
-    private var keyFont = 23
+    private var keyFont = 24
     private var keyGap = 2
     private var keyboardWidth = 100
     private var emojiCategory = 0
@@ -167,7 +167,7 @@ class JarvisImeService : InputMethodService() {
         keyHeight = prefs.getInt("height", 47).coerceIn(36, 72)
         lift = prefs.getInt("lift", 0).coerceIn(0, 100)
         offsetX = prefs.getInt("offset", 0).coerceIn(-64, 64)
-        keyFont = prefs.getInt("font", 23).coerceIn(14, 26)
+        keyFont = prefs.getInt("font", 24).coerceIn(24, 30)
         keyGap = prefs.getInt("gap", 2).coerceIn(1, 5)
         keyboardWidth = prefs.getInt("width", 100).coerceIn(65, 100)
         recentEmoji.clear()
@@ -1913,7 +1913,7 @@ class JarvisImeService : InputMethodService() {
         }
         adjustment("高度", keyHeight, 36, 72) { keyHeight = it }
         adjustment("宽度%", keyboardWidth, 65, 100) { keyboardWidth = it }
-        adjustment("字号", keyFont, 14, 26) { keyFont = it }
+        adjustment("字号", keyFont, 24, 30) { keyFont = it }
         adjustment("间距", keyGap, 1, 5) { keyGap = it }
         val hands = makeRow()
         listOf("全宽", "靠左", "靠右").forEachIndexed { i, name ->
@@ -1923,7 +1923,7 @@ class JarvisImeService : InputMethodService() {
         }
         keyArea.addView(hands)
         simpleAction("恢复默认尺寸") {
-            lift = 0; offsetX = 0; keyHeight = 47; keyboardWidth = 100; keyFont = 23; keyGap = 2; singleHand = 0
+            lift = 0; offsetX = 0; keyHeight = 47; keyboardWidth = 100; keyFont = 24; keyGap = 2; singleHand = 0
             saveSettings(); renderKeyboard()
         }
         simpleAction("返回键盘预览") { switchPanel(0) }
@@ -2441,7 +2441,21 @@ class JarvisImeService : InputMethodService() {
     private fun handleEnter() {
         if (followingWords) clearCandidates()
         if (composing.isNotEmpty()) {
-            handleSpace()
+            if (scheme == 0 && !nineKey) {
+                // Enter accepts the literal letters; only explicit candidate/space
+                // selections may convert them to Chinese before the editor receives them.
+                var remaining = composing
+                val result = StringBuilder(prefix())
+                while (remaining.isNotEmpty() && selections.pending) {
+                    val part = selections.query(remaining)
+                    val choice = immediateChoice(part) ?: PinyinComposer.Choice(part, part.length)
+                    result.append(convert(choice.text))
+                    result.append(selections.consume(choice.consumed))
+                    remaining = remaining.drop(choice.consumed)
+                }
+                result.append(remaining)
+                commitText(result.toString())
+            } else handleSpace()
             return
         }
         val action = currentInputEditorInfo?.imeOptions?.and(EditorInfo.IME_MASK_ACTION)

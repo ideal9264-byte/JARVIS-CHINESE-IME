@@ -198,6 +198,35 @@ class KeyboardViewTest {
         fail("No matching UI result before timeout")
     }
 
+    @Test fun enterInFullPinyinCommitsLiteralEnglishAndSpaceStillSelectsChinese() {
+        type("what")
+        tap("确定")
+        assertEquals("what", text())
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("what", text())
+        type("nihao")
+        tap("空格")
+        awaitUi { text() == "what你好" }
+    }
+
+    @Test fun literalEnterPreservesEarlierExplicitSpaceBeforeDecoderCallback() {
+        type("ni")
+        tap("空格")
+        type("what")
+        tap("确定")
+        assertEquals("你what", text())
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("你what", text())
+    }
+
+    @Test fun enterPreservesPreviouslySelectedChinesePrefix() {
+        type("wodege")
+        awaitUi { visible().any { it is TextView && it.isEnabled && it.text.toString() == "我的" } }
+        tap("我的")
+        tap("确定")
+        assertEquals("我的ge", text())
+    }
+
     @Test fun splitPinyinAndOpenCandidatesWithoutLosingTheEditor() {
         tap("N"); tap("I"); tap("分词"); tap("H"); tap("A"); tap("O")
         assertEquals("", text())

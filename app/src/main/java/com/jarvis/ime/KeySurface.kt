@@ -39,10 +39,17 @@ internal class KeySurface(
         val right = px(gap) + if (side < 0) extra else 0
         val vertical = px(4.5f)
         fun cap(color: Int): android.graphics.drawable.Drawable {
-            val solid = android.graphics.drawable.GradientDrawable().apply {
+            fun rounded(fill: Int) = android.graphics.drawable.GradientDrawable().apply {
                 cornerRadius = 6f * unit
-                setColor(color)
+                setColor(fill)
             }
+            val edge = if (special) 0xffa8aeb2.toInt() else 0xffc7cacf.toInt()
+            // Keep cap bounds and touch targets fixed; the lower layer is a
+            // subtle visual edge, not a second inset in the hit target.
+            val solid = if (accent || color != 0xfffdfdfd.toInt()) rounded(color)
+                else android.graphics.drawable.LayerDrawable(arrayOf(rounded(edge), rounded(color))).apply {
+                    setLayerInset(1, 0, 0, 0, px(1.2f).coerceAtLeast(1))
+                }
             return android.graphics.drawable.InsetDrawable(solid, left, vertical, right, vertical)
         }
         background = android.graphics.drawable.StateListDrawable().apply {
@@ -57,9 +64,22 @@ internal class KeySurface(
 
     private fun updateLabelSize() {
         val label = text?.toString().orEmpty()
+        val isLetter = label.length == 1 && (label[0] in 'A'..'Z' || label[0] in 'a'..'z')
         val base = if (label.length == 1) size else min(15f, size * .72f)
         val value = if (label == "空格" && latin) base * .84f else base
-        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, value * unit)
+        var fontPx = value * unit
+        if (isLetter && width > 0 && height > 0) {
+            val capHeight = (height - 2 * px(4.5f)).coerceAtLeast(1).toFloat()
+            val capWidth = (width - 2 * px(gap)).coerceAtLeast(1).toFloat()
+            // Older settings must not produce tiny letters on tall caps.
+            // Cap by the actual key width (using the widest Latin letter) so
+            // narrow and one-hand keyboard layouts still display every label.
+            val emWidth = if (paint.textSize > 0f) paint.measureText("W") / paint.textSize else 1f
+            val maxByWidth = capWidth * .92f / emWidth.coerceAtLeast(.5f)
+            fontPx = maxOf(fontPx, capHeight * .52f).coerceAtMost(minOf(maxByWidth, capHeight * .94f))
+        }
+        if (kotlin.math.abs(textSize - fontPx) > .05f)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, fontPx)
     }
 
     override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) {
@@ -71,6 +91,7 @@ internal class KeySurface(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (side != 0 && w != oldw) updateStyle()
+        else if (w != oldw || h != oldh) updateLabelSize()
     }
 }
 

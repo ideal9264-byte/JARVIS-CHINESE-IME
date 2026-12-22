@@ -24,6 +24,25 @@ internal class KeySurface(
         set(value) { if (field != value) { field = value; updateStyle() } }
     var side = 0
         set(value) { if (field != value) { field = value; updateStyle() } }
+    var nineGroup = false
+        set(value) { if (field != value) { field = value; invalidate() } }
+    var voiceWaveform = false
+        set(value) { if (field != value) { field = value; invalidate() } }
+    var readingSelected = false
+        set(value) { if (field != value) { field = value; invalidate() } }
+    var railCell = 0
+        set(value) { if (field != value) { field = value; updateStyle() } }
+    // TextView may inherit the device's bold accessibility/theme setting;
+    // paint visible key legends at a fixed normal weight while preserving the
+    // platform TextView's semantic label and exact existing hit area.
+    private val legend = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        typeface = if (android.os.Build.VERSION.SDK_INT >= 28)
+            Typeface.create(Typeface.create("sans-serif", Typeface.NORMAL), 400, false)
+            else Typeface.create("sans-serif", Typeface.NORMAL)
+        isFakeBoldText = false
+        textAlign = Paint.Align.CENTER
+        style = Paint.Style.FILL
+    }
 
     init {
         gravity = android.view.Gravity.CENTER
@@ -38,9 +57,17 @@ internal class KeySurface(
         val left = px(gap) + if (side > 0) extra else 0
         val right = px(gap) + if (side < 0) extra else 0
         val vertical = px(4.5f)
+        val top = if (railCell == 2 || railCell == 3) 0 else vertical
+        val bottom = if (railCell == 1 || railCell == 2) 0 else vertical
         fun cap(color: Int): android.graphics.drawable.Drawable {
             fun rounded(fill: Int) = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = 6f * unit
+                val r = 6f * unit
+                when (railCell) {
+                    1 -> cornerRadii = floatArrayOf(r,r,r,r,0f,0f,0f,0f)
+                    2 -> cornerRadius = 0f
+                    3 -> cornerRadii = floatArrayOf(0f,0f,0f,0f,r,r,r,r)
+                    else -> cornerRadius = r
+                }
                 setColor(fill)
             }
             val edge = if (special) 0xffa8aeb2.toInt() else 0xffc7cacf.toInt()
@@ -50,7 +77,7 @@ internal class KeySurface(
                 else android.graphics.drawable.LayerDrawable(arrayOf(rounded(edge), rounded(color))).apply {
                     setLayerInset(1, 0, 0, 0, px(1.2f).coerceAtLeast(1))
                 }
-            return android.graphics.drawable.InsetDrawable(solid, left, vertical, right, vertical)
+            return android.graphics.drawable.InsetDrawable(solid, left, top, right, bottom)
         }
         background = android.graphics.drawable.StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed), cap(
@@ -92,6 +119,52 @@ internal class KeySurface(
         super.onSizeChanged(w, h, oldw, oldh)
         if (side != 0 && w != oldw) updateStyle()
         else if (w != oldw || h != oldh) updateLabelSize()
+    }
+
+    private fun drawLegend(canvas: Canvas, label: String, x: Float, y: Float, requestedPx: Float,
+                           color: Int, availableWidth: Float) {
+        legend.color = color
+        legend.textSize = requestedPx.coerceAtLeast(1f)
+        val measured = legend.measureText(label)
+        if (measured > availableWidth && availableWidth > 0)
+            legend.textSize *= availableWidth / measured
+        val fm = legend.fontMetrics
+        canvas.drawText(label, x, y - (fm.ascent + fm.descent) / 2f, legend)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val label = text?.toString().orEmpty()
+        if (label.isEmpty()) return
+        val left = maxOf(paddingLeft, px(gap))
+        val right = maxOf(paddingRight, px(gap))
+        val x = (left + width - right) / 2f
+        val y = height / 2f
+        val available = (width - left - right).coerceAtLeast(1) * .92f
+        val color = if (readingSelected) BLUE else currentTextColor
+        if (voiceWaveform && !latin && label == "空格") {
+            legend.color = 0xff777b7f.toInt()
+            for ((i, h) in listOf(5f, 10f, 15f, 10f, 5f).withIndex()) {
+                val at = x + (i - 2) * 5f * unit
+                canvas.drawRoundRect(at - unit, y - h * unit / 2,
+                    at + unit, y + h * unit / 2, unit, unit, legend)
+            }
+        } else if (label == "中/英" || label == "英/中") {
+            drawLegend(canvas, label.take(1), x - 4f * unit, y - 6f * unit,
+                15f * unit, color, available)
+            drawLegend(canvas, label.takeLast(1), x + 5f * unit, y + 6f * unit,
+                12f * unit, MUTED, available)
+        } else {
+            val shown = if (nineGroup) label.substringAfter(' ') else label
+            val font = if (nineGroup) 17.8f * unit else textSize
+            drawLegend(canvas, shown, x, y, font, color, available)
+            if (label == "，" || label == ",")
+                drawLegend(canvas, if (label == "，") "。" else ".", x + 7f * unit,
+                    y - 8f * unit, 8f * unit, MUTED, available)
+        }
+        if (railCell == 1 || railCell == 2) {
+            legend.color = 0x17000000
+            canvas.drawRect(left.toFloat(), height - unit, (width - right).toFloat(), height.toFloat(), legend)
+        }
     }
 }
 

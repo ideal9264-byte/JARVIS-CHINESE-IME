@@ -61,6 +61,21 @@ internal object Readings {
         }
     }
 
+    // Digit-to-syllable groups for the nine-key keyboard. The choices are
+    // exact legal readings of a prefix, plus initials for partial input.
+    private val nineSyllables by lazy { syllables.groupBy { PinyinIndex.toDigits(it) } }
+    fun nineOptions(digits: String): List<String> {
+        if (digits.isEmpty() || digits.any { it !in '2'..'9' }) return emptyList()
+        val full = (minOf(6, digits.length) downTo 2).flatMap { n ->
+            nineSyllables[digits.take(n)].orEmpty().sorted()
+        }
+        val initials = when (digits[0]) {
+            '2' -> "abc"; '3' -> "def"; '4' -> "ghi"; '5' -> "jkl"
+            '6' -> "mno"; '7' -> "pqrs"; '8' -> "tuv"; else -> "wxyz"
+        }.map { it.toString() }
+        return (full + initials).distinct().take(4)
+    }
+
     // Xiaohe double pinyin. Derive a legal two-key map from the syllable list.
     private val xiaohe by lazy {
         val finals = mapOf("iu" to 'q', "ei" to 'w', "uan" to 'r', "ue" to 't', "ve" to 't',

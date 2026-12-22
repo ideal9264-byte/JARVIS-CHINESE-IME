@@ -258,7 +258,8 @@ class PinyinComposer(
     private val lookup: (String) -> List<String>,
     private val exactLookup: (String) -> List<String> = lookup,
     private val frequency: (String) -> Int = { 0 },
-    private val enableCorrection: Boolean = false
+    private val enableCorrection: Boolean = false,
+    private val knownMixedLookup: (String) -> List<String> = { emptyList() }
 ) {
     constructor(dictionary: Map<String, List<String>>) : this({ dictionary[it].orEmpty() })
     data class Choice(val text: String, val consumed: Int)
@@ -379,7 +380,16 @@ class PinyinComposer(
             words.take(4).forEach { prefix += Choice(it, end) }
         }
 
-        val corrections = if (enableCorrection &&
+        val exactSentence = paths.filter { it.consumed == key.length && it.abbreviated == 0 }
+            .map { Choice(it.text, it.consumed) }
+        // A genuine dictionary shorthand is not a typo. Preserve complete
+        // exact readings first, but when none exists, a known shorthand is
+        // better than an accidental correction or mixed single-character path.
+        val knownMixed = if (exactSentence.isEmpty()) knownMixedLookup(key)
+            .filter { it.length >= 2 && it != key }.distinct()
+            .map { Choice(it, key.length) } else emptyList()
+
+        val corrections = if (enableCorrection && knownMixed.isEmpty() &&
             key.length in 3..18 && key.any { it in "aeiouv" } &&
             paths.none { it.consumed == key.length && it.abbreviated == 0 }) {
             corrections(key, ::exact)
@@ -387,14 +397,12 @@ class PinyinComposer(
 
         // If an entire sentence is not a dictionary entry, recover a single
         // misspelled segment between valid full-pinyin words.
-        val repaired = if (enableCorrection && corrections.isEmpty() &&
+        val repaired = if (enableCorrection && knownMixed.isEmpty() && corrections.isEmpty() &&
             key.length in 8..32 && key.any { it in "aeiouv" } &&
             paths.none { it.consumed == key.length && it.abbreviated == 0 }) {
             repairSentence(key, ::exact)
         } else emptyList()
 
-        val exactSentence = paths.filter { it.consumed == key.length && it.abbreviated == 0 }
-            .map { Choice(it.text, it.consumed) }
         val exactAdjacent = if (exactSentence.isNotEmpty()) {
             (nearbyChoices(key, ::exact) + nearbyCompoundChoices(key, ::exact, ::weight))
                 .distinct().filter { fix -> exactSentence.none { it.text == fix.text } }
@@ -403,9 +411,10 @@ class PinyinComposer(
         // must not push a useful complete prefix past the visible strip.
         val boundary = prefix.filter { it.consumed >= 2 && it.text in exact(key.take(it.consumed)) }
             .distinctBy { it.consumed }.take(2)
-        val primary = exactSentence.take(1) + exactAdjacent.take(1) + exactSentence.drop(1).take(1) + corrections.take(2) + repaired.take(2) +
+        val primary = exactSentence.take(1) + exactAdjacent.take(1) + exactSentence.drop(1).take(1) + knownMixed.take(2) + corrections.take(2) + repaired.take(2) +
             direct.take(2) + complete.take(2) + combined.take(1)
-        val result = primary.distinct().take(2) + boundary + exactSentence.take(3) + corrections.take(3) + repaired.take(3) +
+        val leading = if (knownMixed.isNotEmpty()) knownMixed.take(3) else primary.distinct().take(2)
+        val result = leading + boundary + exactSentence.take(3) + knownMixed.take(4) + corrections.take(3) + repaired.take(3) +
             direct.take(5) + complete.take(4) + combined.filter { it.consumed == key.length }.take(8) +
             direct.drop(5).take(20) + prefix.take(10) + direct + corrections + combined
         return result.asSequence().distinctBy { it.text to it.consumed }

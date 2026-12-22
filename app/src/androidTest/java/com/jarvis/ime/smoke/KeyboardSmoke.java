@@ -98,23 +98,52 @@ public final class KeyboardSmoke extends Instrumentation {
             editor(rawBase + "what你好 ");
             key("菜单");
             key("键盘选择");
+            verifyModeSelected("拼音26键");
+            capture("verified-picker-26.png");
             key("拼音9键");
             require("2 ABC", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
             require("9 WXYZ", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
+            verifyNineGeometry();
             capture("verified-nine-key.png");
             key("6 MNO"); key("4 GHI");
+            key("拼音 mi");
+            require("米", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
+            capture("verified-nine-reading.png");
+            editor(rawBase + "what你好 ");
+            key("重输");
+            require("@#", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
+            editor(rawBase + "what你好 ");
+            key("6 MNO"); key("4 GHI");
+            key("拼音 ni");
+            require("你", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
             key("空格，长按语音，横滑移动光标");
             editor(rawBase + "what你好 你");
             key("空格，长按语音，横滑移动光标");
-            key("菜单"); key("键盘选择"); key("拼音26键");
+            key("菜单"); key("键盘选择");
+            verifyModeSelected("拼音9键");
+            capture("verified-picker-9.png");
+            key("拼音26键");
             require("Q", AccessibilityWindowInfo.TYPE_INPUT_METHOD);
-            editor(rawBase + "what你好 你 ");
+            String mixedBase = rawBase + "what你好 你 ";
+            editor(mixedBase);
+            letters("WKAO");
+            tapRankedCandidate("我靠", 1);
+            editor(mixedBase + "我靠");
+            letters("KDLM");
+            tapRankedCandidate("看到了吗", 1);
+            editor(mixedBase + "我靠看到了吗");
+            letters("LIANX");
+            stableChoice("联想");
+            capture("verified-colloquial-candidates.png");
+            tapRankedCandidate("联想", 3);
+            editor(mixedBase + "我靠看到了吗联想");
             results.putString("stream", "\nVerified real Android keyboard taps: " + expected
                 + "\nVerified visible Latin glyph geometry: " + letterGeometry
                 + "\nVerified continuous typing, retyping and mode round trips: " + continuousMetrics
                 + "\nVerified recorded typo ranking and exact commits: " + correctionMetrics
                 + "\nVerified Chinese-mode WHAT then Enter commits literal English; Space still selects Chinese"
-                + "\nVerified actual Android switching between pinyin 26-key and 9-key; 64 + Space commits 你"
+                + "\nVerified actual Android 9-key rail selection, 重输, geometry, selected keyboard mode and return to 26-key"
+                + "\nVerified full mixed phrases WKAO→我靠, KDLM→看到了吗, LIANX→联想 in visible top ranks"
                 + "\nMeasured uninterrupted tap bursts (Android emulator only): " + burstMetrics + "; candidate_visible_ms=" + candidateMs
                 + "\nVerified actual Android toolbar taps: reorder, preserve, emoji insert, clipboard privacy and keyboard menu\n");
             finish(Activity.RESULT_OK, results);
@@ -361,6 +390,43 @@ public final class KeyboardSmoke extends Instrumentation {
         key("拼音26键");
         require("Q", ime);
         editor(base + "😀");
+    }
+
+    private void tapRankedCandidate(String label, int maxRank) {
+        Rect target = stableChoice(label);
+        java.util.Set<Integer> before = new java.util.HashSet<>();
+        for (AccessibilityWindowInfo w : browser.getWindows())
+            if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) collectChineseLeft(w.getRoot(), target, before);
+        if (before.size() + 1 > maxRank)
+            throw new AssertionError("Mixed phrase " + label + " rank " + (before.size()+1) + "; " + visibleLabels());
+        tap(target);
+    }
+
+    private boolean hasSelected(AccessibilityNodeInfo node, String label) {
+        if (node == null) return false;
+        try {
+            if (node.isVisibleToUser() && node.isSelected() && equalsTo(node.getPackageName(), pkg) &&
+                (equalsTo(node.getContentDescription(), label) || equalsTo(node.getText(), label))) return true;
+            for (int i=0; i<node.getChildCount(); i++) if (hasSelected(node.getChild(i), label)) return true;
+            return false;
+        } finally { node.recycle(); }
+    }
+
+    private void verifyModeSelected(String label) {
+        require(label, AccessibilityWindowInfo.TYPE_INPUT_METHOD);
+        for (AccessibilityWindowInfo window : browser.getWindows())
+            if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD && hasSelected(window.getRoot(), label)) return;
+        throw new AssertionError("Keyboard mode is not selected: " + label);
+    }
+
+    private void verifyNineGeometry() {
+        int ime = AccessibilityWindowInfo.TYPE_INPUT_METHOD;
+        Rect left = require("，", ime), group = require("2 ABC", ime);
+        Rect backspace = require("删除", ime), retype = require("重输", ime), enter = require("换行", ime);
+        if (!(left.right <= group.left && group.right <= backspace.left &&
+            backspace.bottom <= retype.top && retype.bottom <= enter.top &&
+            enter.height() >= group.height() * 1.8f))
+            throw new AssertionError("9-key rails / tall action geometry mismatch: " + left + ", " + group + ", " + enter);
     }
 
     private void collectChineseLeft(AccessibilityNodeInfo node, Rect target, java.util.Set<Integer> before) {

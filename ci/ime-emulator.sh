@@ -105,7 +105,7 @@ if (( typing_failed )); then
   done
 else
   adb exec-out run-as com.jarvis.ime.v27.preview cat files/verified-editor.png >build/ime-smoke/result.png || rm -f build/ime-smoke/result.png
-  for shot in verified-letter-layout.png verified-literal-enter.png verified-nine-key.png; do
+  for shot in verified-letter-layout.png verified-literal-enter.png verified-nine-key.png verified-nine-reading.png verified-picker-26.png verified-picker-9.png verified-colloquial-candidates.png; do
     adb exec-out run-as com.jarvis.ime.v27.preview cat "files/$shot" >"build/ime-smoke/$shot" || rm -f "build/ime-smoke/$shot"
   done
 fi

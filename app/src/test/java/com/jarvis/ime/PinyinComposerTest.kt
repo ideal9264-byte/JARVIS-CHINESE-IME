@@ -6,6 +6,44 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PinyinComposerTest {
+    @Test fun conversationalMixedPinyinBeatsAccidentalCorrections() {
+        val full = mapOf("nihao" to listOf("你好"), "lianxiang" to listOf("联想"),
+            "kao" to listOf("靠", "考"), "ni" to listOf("你"), "hao" to listOf("好"))
+        val mixed = mapOf("lianx" to listOf("联想"), "w" to listOf("我"),
+            "nijao" to listOf("无关词"))
+        val exact: (String) -> List<String> = { ColloquialPinyin.exact(it) + full[it].orEmpty() }
+        val lookup: (String) -> List<String> = { exact(it) + ColloquialPinyin.mixed(it) + mixed[it].orEmpty() }
+        val known: (String) -> List<String> = {
+            ColloquialPinyin.mixed(it) + if (it == "lianx") listOf("联想") else emptyList()
+        }
+        val composer = PinyinComposer(lookup, exact, enableCorrection = true, knownMixedLookup = known)
+        for ((input, expected) in mapOf("wkao" to "我靠", "wokao" to "我靠",
+            "kdlm" to "看到了吗", "lianx" to "联想", "nihao" to "你好", "nijao" to "你好")) {
+            val choices = composer.choices(input)
+            assertEquals(input, expected, choices.first().text)
+            assertEquals(input.length, choices.first().consumed)
+            assertEquals(input, choices.last().text)
+        }
+    }
+
+    @Test fun shippingMixedPinyinWithConversationalSupplement() {
+        val index = packedIndex()
+        val composer = PinyinComposer(
+            lookup = { ColloquialPinyin.find(it) + index.find(it) },
+            exactLookup = { ColloquialPinyin.exact(it) + index.findExact(it) },
+            frequency = index::weight,
+            enableCorrection = true,
+            knownMixedLookup = { ColloquialPinyin.mixed(it) + index.findAbbreviation(it) }
+        )
+        for ((input, expected) in mapOf("wkao" to "我靠", "wokao" to "我靠", "kdlm" to "看到了吗")) {
+            val choices = composer.choices(input)
+            assertEquals(input, expected, choices.first().text)
+            assertEquals(input.length, choices.first().consumed)
+        }
+        assertTrue(composer.choices("lianx").take(3).any { it.text == "联想" })
+        assertEquals("你好", composer.choices("nihao").first().text)
+    }
+
     @Test fun fullAndMixedPinyin() {
         val dictionary = mapOf(
             "n" to listOf("你"), "ni" to listOf("你"),

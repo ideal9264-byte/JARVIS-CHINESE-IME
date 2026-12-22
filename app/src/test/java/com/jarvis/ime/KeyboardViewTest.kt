@@ -345,6 +345,31 @@ class KeyboardViewTest {
         awaitUi { text() == "你好你" }
     }
 
+    @Test fun nineKeyReadingRailRetypeAndReturnToLetters() {
+        tool("菜单"); tool("键盘选择")
+        assertTrue(visible().any { it.contentDescription == "拼音26键" && it.isSelected })
+        tool("拼音9键")
+        assertEquals(listOf("wo", "yo", "w", "x"), Readings.nineOptions("96"))
+        tap("6 MNO"); tap("4 GHI")
+        tool("拼音 mi")
+        awaitUi { visible().any { it is TextView && it.isEnabled && it.text.toString() == "米" } }
+        assertEquals("", text())
+        tap("重输")
+        assertTrue(key("@#").isEnabled)
+        assertEquals("", text())
+        tap("6 MNO"); tap("4 GHI")
+        tool("拼音 ni")
+        awaitUi { visible().any { it is TextView && it.isEnabled && it.text.toString() == "你" } }
+        tap("空格")
+        awaitUi { text() == "你" }
+        tap("空格")
+        tool("菜单"); tool("键盘选择")
+        assertTrue(visible().any { it.contentDescription == "拼音9键" && it.isSelected })
+        tool("拼音26键")
+        assertTrue(key("Q").isEnabled)
+        assertEquals("你 ", text())
+    }
+
     @Test fun segmentationPreservesExplicitBoundariesAndIncompleteFinals() {
         assertEquals("wo'de'ge", Readings.display("wodege"))
         assertEquals("zhe'cai's", Readings.display("zhecais"))

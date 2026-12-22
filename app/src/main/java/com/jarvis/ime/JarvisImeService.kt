@@ -324,6 +324,13 @@ class JarvisImeService : InputMethodService() {
     private var displayedLower: Boolean? = null
     private var commaKey: TextView? = null
     private var spaceKey: KeySurface? = null
+    private var nineSpaceKey: KeySurface? = null
+    private var nineActionKey: TextView? = null
+    private var nineEnterKey: TextView? = null
+    private val nineOptions = ArrayList<TextView>(4)
+    private var nineReadings: List<String> = emptyList()
+    @Volatile private var selectedNineReading: String? = null
+    private var pickerMode: String? = null
     private var shiftKey: TextView? = null
     private var languageKey: TextView? = null
     private var enterKey: TextView? = null
@@ -1065,6 +1072,16 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun switchPanel(target: Int) {
+        if (target == 7) {
+            pickerMode = when (panel) {
+                13 -> "笔画键盘"; 14 -> "手写键盘"
+                else -> when {
+                    nineKey -> "拼音9键"; scheme == 1 -> "双拼键盘"; scheme == 2 -> "五笔键盘"
+                    else -> "拼音26键"
+                }
+            }
+            keyboardCache.remove(Layout.PICKER)?.let { panelHost.removeView(it) }
+        }
         if (composing.isNotEmpty()) finishPinyin()
         if (followingWords) clearCandidates()
         if (panel == 13 || target == 13 || panel == 14 || target == 14) {
@@ -1090,7 +1107,11 @@ class JarvisImeService : InputMethodService() {
 
     private fun addSpace(row: LinearLayout, weight: Float = 3f) {
         val space = addKey(row, "空格", weight) { handleSpace() }
-        if (panel == 0) spaceKey = space as KeySurface
+        if (panel == 0) {
+            val surface = space as KeySurface
+            surface.voiceWaveform = true
+            if (nineKey && !englishMode && !directInput) nineSpaceKey = surface else spaceKey = surface
+        }
         space.setOnLongClickListener { launchVoiceInput(); true }
     }
 
@@ -1122,6 +1143,10 @@ class JarvisImeService : InputMethodService() {
         displayedLower = null
         commaKey = null
         spaceKey = null
+        nineSpaceKey = null
+        nineActionKey = null
+        nineEnterKey = null
+        nineOptions.clear()
         shiftKey = null
         languageKey = null
         enterKey = null
@@ -1138,7 +1163,6 @@ class JarvisImeService : InputMethodService() {
             val next = if (segment && scheme != 0) "清空" else if (segment) "分词" else if (shifted) "⬆" else "⇧"
             if (text.toString() != next) {
                 text = next
-                textSize = if (segment) keyFont * .73f else keyFont.toFloat()
             }
         }
     }
@@ -1163,18 +1187,22 @@ class JarvisImeService : InputMethodService() {
         }
     }
 
-    private fun updateAction() {
+    private fun editorActionLabel(): String {
         val options = currentInputEditorInfo?.imeOptions ?: 0
         val action = if (options and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) 0
             else options and EditorInfo.IME_MASK_ACTION
-        enterKey?.updateLabel(when (action) {
+        return when (action) {
             EditorInfo.IME_ACTION_SEARCH -> "搜索"
             EditorInfo.IME_ACTION_SEND -> "发送"
             EditorInfo.IME_ACTION_GO -> "前往"
             EditorInfo.IME_ACTION_NEXT -> "下一项"
             EditorInfo.IME_ACTION_DONE -> "完成"
             else -> "换行"
-        })
+        }
+    }
+
+    private fun updateAction() {
+        enterKey?.updateLabel(editorActionLabel())
     }
 
     private fun applyDimensions() {
@@ -1222,6 +1250,7 @@ class JarvisImeService : InputMethodService() {
         val cached = layout?.let { keyboardCache[it] }
         if (cached != null && ::keyArea.isInitialized && cached === keyArea) {
             if (layout == Layout.LETTERS) updateLetters()
+            else if (layout == Layout.NINE) updateNineControls()
             return
         }
         endPress(false)
@@ -1235,6 +1264,7 @@ class JarvisImeService : InputMethodService() {
         if (cached != null) {
             keyArea = cached
             if (layout == Layout.LETTERS) updateLetters()
+            else if (layout == Layout.NINE) updateNineControls()
             cached.visibility = View.VISIBLE
             return
         }
@@ -1497,6 +1527,7 @@ class JarvisImeService : InputMethodService() {
                 setTextColor(if (selected) BLUE else 0xff303135.toInt())
             }, LinearLayout.LayoutParams(-1, dp(17)))
             setOnClickListener { if (haptic) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); action() }
+            isSelected = selected
             contentDescription = name
         }
         row.addView(tile, LinearLayout.LayoutParams(0, if (panel == 10) dp(57) else -1, 1f).apply {
@@ -1587,13 +1618,15 @@ class JarvisImeService : InputMethodService() {
 
     private fun renderKeyboardSelection() {
         gridHeader(6)
-        val selected = when {
+        val selected = pickerMode ?: when {
             nineKey -> "拼音9键"
             scheme == 1 -> "双拼键盘"
             scheme == 2 -> "五笔键盘"
             else -> "拼音26键"
         }
         gridRows(listOf("拼音9键","拼音26键","手写键盘","笔画键盘","双拼键盘","五笔键盘"), selected) { name ->
+            keyboardCache.remove(Layout.PICKER)?.let { panelHost.removeView(it) }
+            pickerMode = name
             when (name) {
                 "手写键盘" -> switchPanel(14)
                 "笔画键盘" -> switchPanel(13)
@@ -1604,7 +1637,6 @@ class JarvisImeService : InputMethodService() {
                     scheme = when (name) { "双拼键盘" -> 1; "五笔键盘" -> 2; else -> 0 }
                     if (scheme == 1) notice("小鹤双拼")
                     if (scheme == 2) prepareWubi()
-                    keyboardCache.remove(Layout.PICKER)?.let { panelHost.removeView(it) }
                     saveSettings()
                     switchPanel(0)
                 }
@@ -1666,6 +1698,7 @@ class JarvisImeService : InputMethodService() {
         control("清空") { pad.clear() }
         control("⌫") { if (strokeCode.isNotEmpty()) pad.undo() else deleteCharacter() }
         control("拼音") { switchPanel(0) }
+        control("键盘选择") { switchPanel(7) }
         row.addView(column, LinearLayout.LayoutParams(dp(66), height))
         keyArea.addView(row)
         updateStrokeChoices()
@@ -1762,23 +1795,98 @@ class JarvisImeService : InputMethodService() {
         })
     }
 
-    private fun renderNineKey() {
-        listOf("2 ABC|3 DEF|⌫", "4 GHI|5 JKL|6 MNO", "7 PQRS|8 TUV|9 WXYZ").forEach { line ->
-            val row = makeRow()
-            line.split("|").forEach { label ->
-                addKey(row, label, special = label == "⌫") {
-                    if (label == "⌫") deleteCharacter() else typeCharacter(label[0])
-                }
-            }
-            keyArea.addView(row)
+    private val ninePunctuation = listOf("，", "。", "？", "！")
+
+    private fun updateNineControls() {
+        if (panel != 0 || !nineKey || englishMode || directInput || nineOptions.size != 4) return
+        val active = composing.isNotEmpty()
+        if (!active) selectedNineReading = null
+        nineReadings = if (active) Readings.nineOptions(composing) else emptyList()
+        nineOptions.forEachIndexed { i, view ->
+            val label = if (active) nineReadings.getOrNull(i).orEmpty() else ninePunctuation[i]
+            view.updateLabel(label)
+            view.isEnabled = label.isNotEmpty()
+            view.contentDescription = if (active && label.isNotEmpty()) "拼音 $label" else null
+            view.isSelected = active && label == selectedNineReading
+            (view as? KeySurface)?.readingSelected = view.isSelected
         }
-        val row = makeRow()
-        addKey(row, "123", 1.1f, true) { switchPanel(1) }
-        addKey(row, "，", .7f) { typeSymbol("，") }
-        addSpace(row, 2f)
-        addKey(row, "中/英", .9f) { finishPinyin(); englishMode = true; renderKeyboard() }
-        addKey(row, "↵", 1f, true) { handleEnter() }
-        keyArea.addView(row)
+        nineActionKey?.updateLabel(if (active) "分词" else "@#")
+        nineEnterKey?.updateLabel(if (active) "确定" else editorActionLabel())
+    }
+
+    private fun selectNineReading(index: Int) {
+        if (composing.isEmpty()) {
+            typeSymbol(ninePunctuation[index])
+            return
+        }
+        val reading = nineReadings.getOrNull(index) ?: return
+        selectedNineReading = reading
+        refreshCandidates()
+    }
+
+    private fun renderNineKey() {
+        // Geometry follows the reference: continuous punctuation/reading rail,
+        // a 3x3 syllable pad, and delete/retype/tall enter on the right.
+        nineOptions.clear()
+        val outer = makeRow().apply { gravity = Gravity.FILL_VERTICAL }
+        fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun addRows(parent: LinearLayout, weight: Float = 1f): LinearLayout {
+            val row = makeRow()
+            parent.addView(row, LinearLayout.LayoutParams(-1, 0, weight))
+            return row
+        }
+        fun key(row: LinearLayout, label: String, weight: Float = 1f, special: Boolean = false,
+                group: Boolean = false, action: () -> Unit): KeySurface =
+            (addKey(row, label, weight, special, action) as KeySurface).apply {
+                layoutParams.height = -1
+                nineGroup = group
+            }
+        val body = column()
+        val upper = addRows(body, 3f)
+        val rail = column()
+        upper.addView(rail, LinearLayout.LayoutParams(0, -1, .87f))
+        repeat(4) { i ->
+            nineOptions.add(key(addRows(rail), ninePunctuation[i], special = true) {
+                selectNineReading(i)
+            }.apply { railCell = when (i) { 0 -> 1; 3 -> 3; else -> 2 } })
+        }
+        val center = column()
+        upper.addView(center, LinearLayout.LayoutParams(0, -1, 3f))
+        val first = addRows(center)
+        nineActionKey = key(first, "@#") {
+            if (composing.isEmpty()) switchPanel(2) else handleSpace()
+        }
+        key(first, "2 ABC", group = true) { typeCharacter('2') }
+        key(first, "3 DEF", group = true) { typeCharacter('3') }
+        val middle = addRows(center)
+        listOf("4 GHI", "5 JKL", "6 MNO").forEach { label ->
+            key(middle, label, group = true) { typeCharacter(label[0]) }
+        }
+        val lower = addRows(center)
+        listOf("7 PQRS", "8 TUV", "9 WXYZ").forEach { label ->
+            key(lower, label, group = true) { typeCharacter(label[0]) }
+        }
+        val bottom = addRows(body)
+        key(bottom, "符号", .87f, true) { switchPanel(2) }
+        key(bottom, "123", .58f) { switchPanel(1) }
+        addSpace(bottom, 1.84f)
+        nineSpaceKey?.layoutParams?.height = -1
+        key(bottom, "中/英", .58f) {
+            if (composing.isNotEmpty()) finishPinyin()
+            englishMode = true
+            renderKeyboard()
+        }.contentDescription = "切换到英文"
+        outer.addView(body, LinearLayout.LayoutParams(0, -1, 3.87f))
+        val actions = column()
+        key(addRows(actions), "⌫", special = true) { deleteCharacter() }
+        key(addRows(actions), "重输", special = true) {
+            composing = ""
+            clearCandidates()
+        }
+        nineEnterKey = key(addRows(actions, 2f), "换行", special = true) { handleEnter() }
+        outer.addView(actions, LinearLayout.LayoutParams(0, -1, .87f))
+        keyArea.addView(outer, LinearLayout.LayoutParams(-1, 0, 1f))
+        updateNineControls()
     }
 
     private fun renderSettings() {
@@ -2148,6 +2256,8 @@ class JarvisImeService : InputMethodService() {
     }
 
     private fun decodeLatest(query: String, imported: Map<String, List<String>>): List<PinyinComposer.Choice> {
+        // Numeric queries depend on the current explicit reading constraint.
+        if (query.isNotEmpty() && query.all { it in '2'..'9' }) return getChoices(query, imported)
         if (scheme == 2) return wubi?.match(query).orEmpty()
         if (scheme == 1) return doubleChoices(query,imported)
         val dictionary = index
@@ -2190,6 +2300,8 @@ class JarvisImeService : InputMethodService() {
         }
         val dict = index
         val digits = query[0] in '2'..'9'
+        if (digits && selectedNineReading?.let { query.startsWith(PinyinIndex.toDigits(it)) } == true)
+            return getChoices(query).firstOrNull()
         fun first(key: String): String? = if (digits)
             basicDigits[key]?.firstOrNull() ?: dict?.findDigits(key)?.firstOrNull()
         else basicWords[key]?.firstOrNull() ?: importedWords[key]?.firstOrNull()
@@ -2209,21 +2321,38 @@ class JarvisImeService : InputMethodService() {
             else words.sortedByDescending { word -> learned[word] ?: 0 }
         if (query.all { it in '2'..'9' }) {
             val local = basicDigits[query].orEmpty()
-            return prioritize(local + dictionary?.findDigits(query).orEmpty()).distinct().take(40)
-                .map { PinyinComposer.Choice(it, query.length) } + PinyinComposer.Choice(query, query.length)
+            val words = prioritize(local + dictionary?.findDigits(query).orEmpty()).distinct()
+            val reading = selectedNineReading
+            val code = reading?.let { PinyinIndex.toDigits(it) }
+            if (reading != null && code != null && query.startsWith(code)) {
+                val prefix = (basicWords[reading].orEmpty() + ColloquialPinyin.find(reading) +
+                    dictionary?.find(reading).orEmpty()).distinct()
+                val chars = prefix.filter { it.length == 1 }.toHashSet()
+                val candidates = if (code.length == query.length) prefix
+                    else words.filter { word -> word.take(1) in chars }
+                val resolved = candidates.take(30).map { PinyinComposer.Choice(it, query.length) } +
+                    prefix.take(12).map { PinyinComposer.Choice(it, code.length) }
+                return resolved.distinct().take(63) + PinyinComposer.Choice(query, query.length)
+            }
+            return words.take(40).map { PinyinComposer.Choice(it, query.length) } +
+                PinyinComposer.Choice(query, query.length)
         }
         fun lookupWords(key: String, exact: Boolean): List<String> {
             val local = if (exact && key.length == 1 && key[0] !in "aoe") null else basicWords[key]
             val user = imported[key]
+            val supplement = if (exact) ColloquialPinyin.exact(key) else ColloquialPinyin.find(key)
             val bundled = (if (exact) dictionary?.findExact(key) else dictionary?.find(key)).orEmpty()
-            return prioritize(if (local == null && user == null) bundled
-                else local.orEmpty() + user.orEmpty() + bundled)
+            return prioritize(if (local == null && user == null && supplement.isEmpty()) bundled
+                else local.orEmpty() + user.orEmpty() + supplement + bundled)
         }
         return PinyinComposer(
             lookup = { key -> lookupWords(key, false) },
             exactLookup = { key -> lookupWords(key, true) },
             frequency = { word -> (dictionary?.weight(word) ?: 0) + (learned[word] ?: 0).coerceAtMost(30) },
-            enableCorrection = correction
+            enableCorrection = correction,
+            knownMixedLookup = { key ->
+                ColloquialPinyin.mixed(key) + dictionary?.findAbbreviation(key).orEmpty()
+            }
         ).choices(query, if (superSuggest) 96 else 64)
     }
 
@@ -2239,11 +2368,15 @@ class JarvisImeService : InputMethodService() {
         val pending = when (scheme) {
             1 -> Readings.doubleParts(composing).joinToString("'")
             2 -> composing
-            else -> Readings.display(composing)
+            else -> selectedNineReading?.takeIf { composing.startsWith(PinyinIndex.toDigits(it)) }?.let {
+                val rest = composing.drop(it.length)
+                if (rest.isEmpty()) it else it + "'" + rest
+            } ?: Readings.display(composing)
         }
         composingLabel.text = if (fixed.isEmpty()) pending else SpannableString(fixed + pending).apply {
             setSpan(ForegroundColorSpan(BLUE),0,fixed.length,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
+        updateNineControls()
         if (selections.pending && activeQuery == query) return
         val ticket = ++generation
         pendingCandidateLayout = null
@@ -2376,6 +2509,8 @@ class JarvisImeService : InputMethodService() {
                 persistLearningSoon()
             }
         }
+        if (selectedNineReading?.let { choice.consumed >= PinyinIndex.toDigits(it).length } == true)
+            selectedNineReading = null
         val word = convert(choice.text) + spaces
         if (choice.consumed >= composing.length) {
             val fullWord = prefix() + word
@@ -2425,12 +2560,14 @@ class JarvisImeService : InputMethodService() {
 
     private fun clearCandidates() {
         followingWords = false
+        selectedNineReading = null
         pendingCandidateLayout = null
         accepted.clear()
         selections.clear()
         if (!::candidateRow.isInitialized) return
         collapseCandidates()
         updateShiftLabel()
+        updateNineControls()
         activeQuery = null
         generation++
         enqueueDecode?.let { main.removeCallbacks(it) }
@@ -2456,6 +2593,8 @@ class JarvisImeService : InputMethodService() {
         cancelInlineVoice()
         if (composing.isNotEmpty() && !englishMode) {
             composing = if (accepted.isNotEmpty()) accepted.removeLast().raw + composing else composing.dropLast(1)
+            if (selectedNineReading?.let { !composing.startsWith(PinyinIndex.toDigits(it)) } == true)
+                selectedNineReading = null
             if (composing.isEmpty()) clearCandidates() else refreshCandidates()
         } else {
             currentInputConnection?.let { connection ->

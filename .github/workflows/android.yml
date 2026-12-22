@@ -10,7 +10,7 @@ permissions:
   actions: read
 jobs:
   correct-unverified-preview:
-    if: github.ref == 'refs/heads/ime-2.6'
+    if: github.ref == 'refs/heads/ime-2.6' && !startsWith(github.event.head_commit.message, '[publish-2.7-20261222]')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -125,8 +125,56 @@ jobs:
           unzip -p saved.zip "$APK" > extracted.apk
           cmp downloaded.apk extracted.apk
           sha256sum saved.zip extracted.apk
+  publish-verified-27-20261222:
+    # Promote only the exact already-tested artifact; do not rebuild or replace releases.
+    if: github.ref == 'refs/heads/ime-2.6' && startsWith(github.event.head_commit.message, '[publish-2.7-20261222]')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    timeout-minutes: 7
+    steps:
+      - name: Confirm successful source run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/51083803472" --jq '.conclusion')" = success
+          test "$(gh api "repos/$GH_REPO/actions/runs/51083803472" --jq '.head_sha')" = 764c8389b505f45c7f6ba9d3155f6b5bb24b03ad
+          test "$(gh api "repos/$GH_REPO/actions/jobs/157735543325" --jq '.conclusion')" = success
+      - name: Obtain the identical verified APK
+        uses: actions/download-artifact@v4
+        with:
+          name: JARVIS-Chinese-IME-debug
+          run-id: 51083803472
+          github-token: ${{ github.token }}
+          path: checked
+      - name: Publish verified preview and check browser download
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v2.7.0-preview-20261222
+          APK: JARVIS-IME-2.7.0-preview-20261222.apk
+          SOURCE: 764c8389b505f45c7f6ba9d3155f6b5bb24b03ad
+          EXPECTED: 3ca8d005ba671ef18e38495669d8bdd070b62293a6a760454439fe222b4cd56e
+        run: |
+          set -euo pipefail
+          cp checked/app-debug.apk "$APK"
+          printf '%s  %s\n' "$EXPECTED" "$APK" | sha256sum -c -
+          printf '%s  %s\n' "$EXPECTED" "$APK" > "$APK.sha256"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" "$APK" "$APK.sha256" --target "$SOURCE" --prerelease --latest=false \
+              --title "JARVIS 中文输入法 2.7 界面与输入预览" \
+              --notes "既有通过 Android 15 模拟器实际触屏和 50 项单元测试的 APK。中文模式 what 原样确认、九键与26键切换、候选选词、字母键样式及剪贴板回归通过。长语音准确率和 iQOO 真机未验收；此为预览，不是正式版。"
+          fi
+          url=$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '.assets[] | select(.name == "JARVIS-IME-2.7.0-preview-20261222.apk") | .browser_download_url')
+          test -n "$url"
+          curl -fLsS --retry 2 --max-time 120 "$url" -o downloaded.apk
+          cmp "$APK" downloaded.apk
+          echo "Verified exact browser-download APK: $url"
   build:
-    if: "!startsWith(github.event.head_commit.message, '[retest ') && !startsWith(github.event.head_commit.message, '[preview-2.3.2]')"
+    if: "!startsWith(github.event.head_commit.message, '[retest ') && !startsWith(github.event.head_commit.message, '[preview-2.3.2]') && !startsWith(github.event.head_commit.message, '[publish-2.7-20261222]')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

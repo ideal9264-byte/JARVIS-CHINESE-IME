@@ -330,6 +330,7 @@ class JarvisImeService : InputMethodService() {
     private var activePress: View? = null
     private var longSpace: Runnable? = null
     private val audioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager }
+    private var pendingCandidateLayout: (() -> Unit)? = null
     private var candidatesSelectable = false
     private var candidatesFinal = false
     private var learningSave: Runnable? = null
@@ -684,7 +685,16 @@ class JarvisImeService : InputMethodService() {
             isHorizontalScrollBarEnabled = false
             isFillViewport = true
         }
-        candidateRow = LinearLayout(this).apply {
+        candidateRow = object : LinearLayout(this) {
+            override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+                super.onLayout(changed, l, t, r, b)
+                // A bound label and its measured touch rectangle become visible
+                // together; never expose an enabled cell with last query's width.
+                val publish = pendingCandidateLayout
+                pendingCandidateLayout = null
+                publish?.invoke()
+            }
+        }.apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -2236,6 +2246,7 @@ class JarvisImeService : InputMethodService() {
         }
         if (selections.pending && activeQuery == query) return
         val ticket = ++generation
+        pendingCandidateLayout = null
         candidatesSelectable = false
         candidatesFinal = false
         expand.visibility = View.INVISIBLE
@@ -2291,11 +2302,13 @@ class JarvisImeService : InputMethodService() {
     private fun showCandidates(choices: List<PinyinComposer.Choice>, raw: String, final: Boolean = true) {
         val newQuery = candidateQuery != raw
         candidateQuery = raw
-        candidatesSelectable = true
+        val ticket = generation
+        pendingCandidateLayout = null
+        candidatesSelectable = false
         candidatesFinal = final
-        candidateScroll.alpha = 1f
+        candidateScroll.alpha = .45f
         currentCandidates = choices
-        expand.visibility = if (choices.size > 1) View.VISIBLE else View.GONE
+        expand.visibility = View.INVISIBLE
         if (more.visibility == View.VISIBLE) grid.notifyDataSetChanged()
         toolbar.visibility = View.GONE
         candidatePanel.visibility = View.VISIBLE
@@ -2314,13 +2327,20 @@ class JarvisImeService : InputMethodService() {
                 }
                 candidateRow.addView(this, LinearLayout.LayoutParams(-2, dp(30)))
             }
+            label.isEnabled = false
             label.visibility = View.VISIBLE
-            label.isEnabled = true
             label.tag = choice
             val display = if (choice.text == raw) raw else convert(choice.text)
             if (label.text.toString() != display) label.text = display
             val size = (if (choice.text == raw) 15f else 18f) * unit
             if (label.textSize != size) label.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+            // Explicit natural width avoids retaining a multi-character
+            // candidate's old WRAP_CONTENT hitbox when its label is rebound.
+            val naturalWidth = kotlin.math.ceil(label.paint.measureText(display).toDouble()).toInt() +
+                label.paddingLeft + label.paddingRight
+            if (label.layoutParams.width != naturalWidth) {
+                label.layoutParams = label.layoutParams.apply { width = naturalWidth }
+            }
             val selected = i == 0 && choice.text != raw
             val color = if (selected) BLUE else Color.rgb(27, 28, 30)
             if (label.currentTextColor != color) label.setTextColor(color)
@@ -2330,6 +2350,18 @@ class JarvisImeService : InputMethodService() {
         for (i in visible.size until candidateRow.childCount) {
             candidateRow.getChildAt(i).visibility = View.GONE
         }
+        pendingCandidateLayout = {
+            if (ticket == generation && candidateQuery == raw && composing == raw) {
+                if (newQuery) candidateScroll.scrollTo(0, 0)
+                candidatesSelectable = true
+                candidateScroll.alpha = 1f
+                expand.visibility = if (choices.size > 1 && !followingWords) View.VISIBLE else View.INVISIBLE
+                for (i in 0 until minOf(visible.size, candidateRow.childCount))
+                    candidateRow.getChildAt(i).isEnabled = true
+                candidateRow.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
+            }
+        }
+        candidateRow.requestLayout()
     }
 
     // Only completed selections reach the editor. A locked prefix can still be
@@ -2393,6 +2425,7 @@ class JarvisImeService : InputMethodService() {
 
     private fun clearCandidates() {
         followingWords = false
+        pendingCandidateLayout = null
         accepted.clear()
         selections.clear()
         if (!::candidateRow.isInitialized) return

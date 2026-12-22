@@ -191,11 +191,25 @@ class KeyboardViewTest {
             // Run delayed Android callbacks on the virtual clock, then yield
             // real time for the dictionary executor to return its results.
             shadowOf(Looper.getMainLooper()).idleFor(8, TimeUnit.MILLISECONDS)
+            if (root.isLayoutRequested) layoutKeyboard()
             if (condition()) return
             Thread.sleep(8)
             if (condition()) return
         } while (System.nanoTime() < until)
         fail("No matching UI result before timeout")
+    }
+
+    @Test fun recycledCandidateUsesFreshWidthBeforeItCanBeSelected() {
+        type("wodege")
+        awaitUi { visible().any { it is TextView && it.isEnabled && it.text.toString() == "我的" } }
+        val prefixWidth = key("我的").width
+        tap("我的")
+        awaitUi { visible().any { it is TextView && it.isEnabled && it.text.toString() == "哥" } }
+        val finalChoice = key("哥")
+        assertTrue(finalChoice.width < prefixWidth)
+        assertEquals(finalChoice.layoutParams.width, finalChoice.width)
+        tap("哥")
+        assertEquals("我的哥", text())
     }
 
     @Test fun enterInFullPinyinCommitsLiteralEnglishAndSpaceStillSelectsChinese() {

@@ -213,15 +213,33 @@ class JarvisImeService : InputMethodService() {
         directInput || ((currentInputEditorInfo?.imeOptions ?: 0) and
             EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING) != 0
 
+    // Refresh persisted history even when the clipboard panel stays open.
+    // A killed service is pruned again when its stored history is loaded.
+    private val expireClipboard = Runnable {
+        val before = clips.size
+        pruneClips()
+        if (clips.size != before && isInputViewShown && panel == 5) renderKeyboard()
+    }
+
+    private fun scheduleClipboardExpiry() {
+        main.removeCallbacks(expireClipboard)
+        val now = System.currentTimeMillis()
+        val delay = clips.mapNotNull { ClipboardRetention.remainingMs(it.time, it.pinned, now) }
+            .minOrNull() ?: return
+        main.postDelayed(expireClipboard, delay.coerceAtLeast(1L))
+    }
+
     private fun saveClips() {
         val a = JSONArray()
         clips.forEach { a.put(JSONObject().put("text", it.text).put("time", it.time).put("pinned", it.pinned)) }
         prefs.edit().putString("clips", a.toString()).apply()
+        scheduleClipboardExpiry()
     }
 
     private fun pruneClips() {
         val now = System.currentTimeMillis()
-        if (clips.removeAll { !it.pinned && (now - it.time >= 86400000L || now < it.time) }) saveClips()
+        if (clips.removeAll { ClipboardRetention.remainingMs(it.time, it.pinned, now) == 0L }) saveClips()
+        else scheduleClipboardExpiry()
     }
 
     private fun captureClip(): String? {
@@ -2528,6 +2546,7 @@ class JarvisImeService : InputMethodService() {
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        pruneClips()
         clearCandidates()
         renderKeyboard()
         if (scheme == 2) prepareWubi()
@@ -2553,6 +2572,7 @@ class JarvisImeService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        main.removeCallbacks(expireClipboard)
         endPress(false)
         stopClipboardWatch()
         stopDeleteRepeat()
